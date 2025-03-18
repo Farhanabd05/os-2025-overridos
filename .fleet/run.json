@@ -1,0 +1,16 @@
+{
+    "configurations": [
+        {
+            "type": "command",
+            "name": "Build",
+            "program": "pwsh.exe",
+            "args": ["-c", "wsl -e make build"]
+        },
+        {
+            "type": "command",
+            "name": "Run",
+            "program": "pwsh.exe",
+            "args": ["-c", "wsl -e make run"]
+        }
+    ]
+}
