@@ -19,22 +19,46 @@ extern struct GDTR _gdt_gdtr;
  * Struct defined exactly as Intel Manual Segment Descriptor definition (Figure 3-8 Segment Descriptor).
  * Manual can be downloaded at www.intel.com/content/www/us/en/architecture-and-technology/64-ia-32-architectures-software-developer-vol-3a-part-1-manual.html/ 
  *
- * @param segment_low  16-bit lower-bit segment limit
- * @param base_low     16-bit lower-bit base address
- * @param base_mid     8-bit middle-bit base address
- * @param type_bit     4-bit contain type flags
- * @param non_system   1-bit contain system
+ * @param segment_low           6-bit lower-bit segment limit
+ * @param base_low              6-bit lower-bit base address
+
+ * @param base_mid              8-bit middle-bit base address
+ * @param type_bit              4-bit contain type flags
+ * @param non_system            1-bit contain system  (0 = system, 1 = code/data)
+ * @param dpl                   Descriptor Privilage Level
+ * @param present               Segment Present
+ 
+ * @param segment_limit_high    4 bit teratas dari segment limit (bit 16-19 dari 20-bit limit)
+ * @param available           
+ * @param long_mode             1=64-bit code segment (mode IA-32e), 0=32-bit
+ * @param defaullt_operation    0=16-bit segment, 1=32-bit segment
+ * @param granularity           0=byte granularity, 1=4KB granularity
+
+ * @param base_high             8 bit teratas dari base address (bit 24-31)
+
  */
 struct SegmentDescriptor {
-    // First 32-bit
+    // First 32-bit (offset 0-31)
     uint16_t segment_low;
     uint16_t base_low;
 
     // Next 16-bit (Bit 32 to 47)
     uint8_t base_mid;
     uint8_t type_bit   : 4;
-    uint8_t non_system : 1;
-    // TODO : Continue SegmentDescriptor definition
+    uint8_t non_system : 1; 
+    uint8_t dpl        : 2;
+    uint8_t present    : 1;
+
+    // Last 16 bit (48 - 63)
+    // Flags dan Segment Limit High (bit 48-55):
+    uint8_t segment_limit_high  : 4;
+    uint8_t available           : 1;
+    uint8_t long_mode           : 1;
+    uint8_t defaullt_operation  : 1; 
+    uint8_t granularity         : 1;
+    
+    // Base Address High (bit 56-63):
+    uint8_t base_high; 
 
 } __attribute__((packed));
 
