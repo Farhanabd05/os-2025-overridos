@@ -35,7 +35,7 @@ kernel:
 	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/codec/ch1/framebuffer.c -o $(OUTPUT_FOLDER)/codec/ch1/framebuffer.o
 	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/codec/ch1/portio.c -o $(OUTPUT_FOLDER)/codec/ch1/portio.o
 	@echo Linking object files and generating elf32...
-	@$(LIN) $(LFLAGS) bin/kernel-entrypoint.o bin/kernel.o bin/codec/ch1/framebuffer.o bin/codec/cpu/gdt.o bin/codec/ch1/portio.o -o $(OUTPUT_FOLDER)/kernel
+	@$(LIN) $(LFLAGS) bin/*.o bin/codec/ch1/*.o bin/codec/cpu/*.o -o $(OUTPUT_FOLDER)/kernel
 	@rm -f *.o
 
 iso: kernel
