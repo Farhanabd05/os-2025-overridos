@@ -27,11 +27,15 @@ clean:
 
 
 kernel:
+	@mkdir -p $(OUTPUT_FOLDER)/codec/cpu
+	@mkdir -p $(OUTPUT_FOLDER)/codec/ch1
 	@$(ASM) $(AFLAGS) $(SOURCE_FOLDER)/kernel-entrypoint.s -o $(OUTPUT_FOLDER)/kernel-entrypoint.o
 	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/kernel.c -o $(OUTPUT_FOLDER)/kernel.o
-	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/cpu/gdt.c -o $(OUTPUT_FOLDER)/gdt.o
+	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/codec/cpu/gdt.c -o $(OUTPUT_FOLDER)/codec/cpu/gdt.o
+	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/codec/ch1/framebuffer.c -o $(OUTPUT_FOLDER)/codec/ch1/framebuffer.o
+	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/codec/ch1/portio.c -o $(OUTPUT_FOLDER)/codec/ch1/portio.o
 	@echo Linking object files and generating elf32...
-	@$(LIN) $(LFLAGS) bin/*.o -o $(OUTPUT_FOLDER)/kernel
+	@$(LIN) $(LFLAGS) bin/kernel-entrypoint.o bin/kernel.o bin/codec/ch1/framebuffer.o bin/codec/cpu/gdt.o bin/codec/ch1/portio.o -o $(OUTPUT_FOLDER)/kernel
 	@rm -f *.o
 
 iso: kernel
