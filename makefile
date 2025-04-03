@@ -32,6 +32,7 @@ kernel:
 	@$(ASM) $(AFLAGS) $(SOURCE_FOLDER)/kernel-entrypoint.s -o $(OUTPUT_FOLDER)/kernel-entrypoint.o
 	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/kernel.c -o $(OUTPUT_FOLDER)/kernel.o
 	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/codec/cpu/gdt.c -o $(OUTPUT_FOLDER)/codec/cpu/gdt.o
+	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/codec/cpu/idt.c -o $(OUTPUT_FOLDER)/codec/cpu/idt.o
 	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/codec/ch1/framebuffer.c -o $(OUTPUT_FOLDER)/codec/ch1/framebuffer.o
 	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/codec/ch1/portio.c -o $(OUTPUT_FOLDER)/codec/ch1/portio.o
 	@echo Linking object files and generating elf32...
