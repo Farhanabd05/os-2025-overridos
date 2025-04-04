@@ -1,4 +1,4 @@
-#include "../../header/cpu/gdt.h"
+#include "header/cpu/gdt.h"
 
 /**
  * global_descriptor_table, predefined GDT.
@@ -11,14 +11,14 @@ struct GlobalDescriptorTable global_descriptor_table = {
         {
             .segment_low        = 0x0000,
             .base_low           = 0x0000,
-        
+
             // Next 16-bit (Bit 32 to 47)
             .base_mid           = 0x00,
             .type_bit           = 0x0,
             .non_system         = 0,
             .dpl                = 0,
             .present            = 0,
-        
+
             // Last 16 bit (48 - 63)
             // Flags dan Segment Limit High (bit 48-55):
             .segment_limit_high = 0x0,
@@ -34,14 +34,14 @@ struct GlobalDescriptorTable global_descriptor_table = {
         {
             .segment_low        = 0xFFFF,
             .base_low           = 0x0000,
-        
+
             // Next 16-bit (Bit 32 to 47)
             .base_mid           = 0x00,
             .type_bit           = 0b1010,
             .non_system         = 1,
             .dpl                = 0,
             .present            = 1,
-        
+
             // Last 16 bit (48 - 63)
             // Flags dan Segment Limit High (bit 48-55):
             .segment_limit_high = 0xF,
@@ -55,14 +55,14 @@ struct GlobalDescriptorTable global_descriptor_table = {
         {
             .segment_low        = 0xFFFF,
             .base_low           = 0x0000,
-        
+
             // Next 16-bit (Bit 32 to 47)
             .base_mid           = 0x00,
             .type_bit           = 0x2,
             .non_system         = 1,
             .dpl                = 0,
             .present            = 1,
-        
+
             // Last 16 bit (48 - 63)
             // Flags dan Segment Limit High (bit 48-55):
             .segment_limit_high = 0xF,
@@ -78,7 +78,7 @@ struct GlobalDescriptorTable global_descriptor_table = {
 };
 
 /**
- * _gdt_gdtr, predefined system GDTR. 
+ * _gdt_gdtr, predefined system GDTR.
  * GDT pointed by this variable is already set to point global_descriptor_table above.
  * From: https://wiki.osdev.org/Global_Descriptor_Table, GDTR.size is GDT size minus 1.
  */

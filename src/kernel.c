@@ -1,10 +1,7 @@
 #include "header/kernel-entrypoint.h"
-#include "header/cpu/gdt.h"
 #include "header/cpu/idt.h"
-#include "header/ch1/framebuffer.h"
-#include "header/ch1/portio.h"
-#include "header/ch1/interrupt.h"
-#include "header/ch1/keyboard.h"
+#include "header/text/framebuffer.h"
+#include "header/driver/keyboard.h"
 
 #include <stdint.h>
 #include <stdbool.h>

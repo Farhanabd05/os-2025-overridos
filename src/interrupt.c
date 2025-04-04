@@ -1,6 +1,6 @@
-#include "../../header/ch1/portio.h"
-#include "../../header/ch1/interrupt.h"
-#include "../../header/ch1/keyboard.h"
+#include "header/cpu/portio.h"
+#include "header/cpu/interrupt.h"
+#include "header/driver/keyboard.h"
 
 void io_wait(void) {
     out(0x80, 0);

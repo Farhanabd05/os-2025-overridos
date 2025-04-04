@@ -1,6 +1,6 @@
-#include "../../header/ch1/keyboard.h"
-#include "../../header/ch1/portio.h"
-#include "../../header/stdlib/string.h"
+#include "header/driver/keyboard.h"
+#include "header/cpu/portio.h"
+#include "header/stdlib/string.h"
 
 static struct KeyboardDriverState keyboard_state;
 

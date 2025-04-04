@@ -1,12 +1,12 @@
-#include "../../header/cpu/gdt.h"
-#include "../../header/cpu/idt.h"
+#include "header/cpu/gdt.h"
+#include "header/cpu/idt.h"
 
 struct InterruptDescriptorTable interrupt_descriptor_table = {
     .table = {},
 };
 
 void initialize_idt(void) {
-    /* 
+    /*
      * Iterate all isr_stub_table,
      * Set all IDT entry with set_interrupt_gate()
      * with following values:
@@ -25,9 +25,9 @@ void initialize_idt(void) {
 }
 
 void set_interrupt_gate(
-    uint8_t  int_vector, 
-    void     *handler_address, 
-    uint16_t gdt_seg_selector, 
+    uint8_t  int_vector,
+    void     *handler_address,
+    uint16_t gdt_seg_selector,
     uint8_t  privilege
 ) {
     struct IDTGate *idt_int_gate = &interrupt_descriptor_table.table[int_vector];
