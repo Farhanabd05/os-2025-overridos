@@ -31,7 +31,7 @@ void framebuffer_write(uint8_t row, uint8_t col, char c, uint8_t fg, uint8_t bg)
 void framebuffer_clear(void) {
     for (int i = 0; i < HEIGHT; ++i) {
         for (int j = 0; j < WIDTH; ++j) {
-            framebuffer_write(i, j, ' ', 0, 0);
+            framebuffer_write(i, j, 0x00, cyan, black);
         }
     }
 }
