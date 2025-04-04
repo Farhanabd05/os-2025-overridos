@@ -49,3 +49,7 @@ void set_interrupt_gate(
     idt_int_gate->valid_bit   = 1;
 }
 
+struct IDTR _idt_idtr = {
+    .size = sizeof(interrupt_descriptor_table),
+    .address = &interrupt_descriptor_table
+};
