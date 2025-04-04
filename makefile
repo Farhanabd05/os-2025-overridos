@@ -30,11 +30,13 @@ kernel:
 	@mkdir -p $(OUTPUT_FOLDER)/codec/cpu
 	@mkdir -p $(OUTPUT_FOLDER)/codec/ch1
 	@$(ASM) $(AFLAGS) $(SOURCE_FOLDER)/kernel-entrypoint.s -o $(OUTPUT_FOLDER)/kernel-entrypoint.o
+	@$(ASM) $(AFLAGS) $(SOURCE_FOLDER)/intsetup.s -o $(OUTPUT_FOLDER)/intsetup.o
 	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/kernel.c -o $(OUTPUT_FOLDER)/kernel.o
 	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/codec/cpu/gdt.c -o $(OUTPUT_FOLDER)/codec/cpu/gdt.o
 	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/codec/cpu/idt.c -o $(OUTPUT_FOLDER)/codec/cpu/idt.o
 	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/codec/ch1/framebuffer.c -o $(OUTPUT_FOLDER)/codec/ch1/framebuffer.o
 	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/codec/ch1/portio.c -o $(OUTPUT_FOLDER)/codec/ch1/portio.o
+	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/codec/ch1/interrupt.c -o $(OUTPUT_FOLDER)/codec/ch1/interrupt.o
 	@echo Linking object files and generating elf32...
 	@$(LIN) $(LFLAGS) bin/*.o bin/codec/ch1/*.o bin/codec/cpu/*.o -o $(OUTPUT_FOLDER)/kernel
 	@rm -f *.o
