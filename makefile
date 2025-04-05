@@ -17,6 +17,15 @@ AFLAGS        = -f elf32 -g -F dwarf
 LFLAGS        = -T $(SOURCE_FOLDER)/linker.ld -melf_i386
 
 
+################################### Sources ###################################
+C_SRCS := $(shell find $(SOURCE_FOLDER) -name '*.c')
+ASM_SRCS := $(shell find $(SOURCE_FOLDER) -name '*.s')
+
+C_OBJS := $(patsubst $(SOURCE_FOLDER)/%.c, $(OUTPUT_FOLDER)/%.o, $(C_SRCS))
+ASM_OBJS := $(patsubst $(SOURCE_FOLDER)/%.s, $(OUTPUT_FOLDER)/%.o, $(ASM_SRCS))
+OBJS := $(C_OBJS) $(ASM_OBJS)
+###############################################################################
+
 run: all
 	@qemu-system-i386 -s -cdrom $(OUTPUT_FOLDER)/$(ISO_NAME).iso
 all: build
@@ -24,19 +33,18 @@ build: iso
 clean:
 	rm -rf *.o *.iso $(OUTPUT_FOLDER)/kernel
 
-
-
-kernel:
-	@mkdir -p $(OUTPUT_FOLDER)/codec/cpu
-	@mkdir -p $(OUTPUT_FOLDER)/codec/ch1
-	@$(ASM) $(AFLAGS) $(SOURCE_FOLDER)/kernel-entrypoint.s -o $(OUTPUT_FOLDER)/kernel-entrypoint.o
-	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/kernel.c -o $(OUTPUT_FOLDER)/kernel.o
-	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/codec/cpu/gdt.c -o $(OUTPUT_FOLDER)/codec/cpu/gdt.o
-	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/codec/ch1/framebuffer.c -o $(OUTPUT_FOLDER)/codec/ch1/framebuffer.o
-	@$(CC) $(CFLAGS) $(SOURCE_FOLDER)/codec/ch1/portio.c -o $(OUTPUT_FOLDER)/codec/ch1/portio.o
+kernel: $(OBJS)
 	@echo Linking object files and generating elf32...
-	@$(LIN) $(LFLAGS) bin/*.o bin/codec/ch1/*.o bin/codec/cpu/*.o -o $(OUTPUT_FOLDER)/kernel
-	@rm -f *.o
+	@$(LIN) $(LFLAGS) $(OBJS) -o $(OUTPUT_FOLDER)/kernel
+	@find $(OUTPUT_FOLDER) -name '*.o' -delete
+# Compile assembly sources
+$(OUTPUT_FOLDER)/%.o: $(SOURCE_FOLDER)/%.s
+	@mkdir -p $(dir $@)
+	@$(ASM) $(AFLAGS) $< -o $@
+# Compile C sources
+$(OUTPUT_FOLDER)/%.o: $(SOURCE_FOLDER)/%.c
+	@mkdir -p $(dir $@)
+	@$(CC) $(CFLAGS) $< -o $@
 
 iso: kernel
 	@echo Creating iso image...
