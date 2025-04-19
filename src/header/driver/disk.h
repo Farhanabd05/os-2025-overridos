@@ -9,8 +9,6 @@
  #ifndef _DISK_H
  #define _DISK_H
  
- #pragma once
- 
  #include <stdint.h>
  #include <stdbool.h>
  #include <stddef.h>
@@ -22,8 +20,15 @@
  #define ATA_STATUS_DF    0x20  /**< Device fault */
  #define ATA_STATUS_ERR   0x01  /**< Error occurred */
  
+  /** Full block size: 512 bytes */
+ #define BLOCK_SIZE 512
  /** Half the block size: 256 words (512 bytes) */
  #define HALF_BLOCK_SIZE 256
+
+ // Block buffer data type - @param buf Byte buffer with size of BLOCK_SIZE
+struct BlockBuffer {
+    uint8_t buf[BLOCK_SIZE];
+} ; // __attribute__((packed)); If want to ignore offset in memory use this : __attribute__((packed))
  
  /**
   * @brief Read multiple 512-byte blocks from disk.

@@ -2,6 +2,7 @@
 #include "header/cpu/idt.h"
 #include "header/text/framebuffer.h"
 #include "header/driver/keyboard.h"
+#include "header/driver/disk.h"
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -12,6 +13,11 @@ void kernel_setup(void) {
     activate_keyboard_interrupt();
     framebuffer_clear();
     framebuffer_set_cursor(0, 0);
+
+    // Test Disk Connection with Kernel -- For Debugging Purpose -- Result = Works!
+    // struct BlockBuffer b;
+    // for (int i = 0; i < 512; i++) b.buf[i] = i % 16;
+    // write_blocks(&b, 17, 1);
 
     int row = 0, col = 0;
     int line_lengths[HEIGHT];
