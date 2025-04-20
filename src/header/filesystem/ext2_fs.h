@@ -5,7 +5,7 @@
 #include "ext2_constants.h"
 #include "ext2_structs.h"
 #include "ext2_directory.h"
-#include "../../ext2_inode.h"
+#include "ext2_inode.h"
 
 /* Core filesystem routines */
 bool    is_empty_storage(void);
