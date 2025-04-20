@@ -32,7 +32,7 @@ uint32_t disk_alloc_block(uint32_t preferred_group)
     {
         uint32_t bg = (preferred_group + i) % groups;
         read_blocks(bitmap, bgdt.table[bg].bg_block_bitmap, 1);
-        for (uint32_t b = 0; b < _superblock.s_blocks_per_group; b++)
+        for (uint32_t b = _superblock.s_first_data_block; b < _superblock.s_blocks_per_group; b++)
         {
             if (!test_bit(bitmap, b))
             {
@@ -90,6 +90,8 @@ uint32_t allocate_node(void)
         {
             if (!test_bit(buf, i))
             {
+                // skip reversed inode
+                if ((bg * _superblock.s_inodes_per_group + i + 1) == 1) continue;
                 set_bit(buf, i);
                 _superblock.s_free_inodes_count--;
                 write_blocks(buf, bgdt.table[bg].bg_inode_bitmap, 1);

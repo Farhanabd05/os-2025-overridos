@@ -6,7 +6,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
-
+#include <assert.h>
 extern struct EXT2Superblock _superblock;
 extern struct EXT2BlockGroupDescriptorTable bgdt;
 
@@ -16,21 +16,23 @@ gcc -o test_ext2_inode test/test_ext2_inode.c ext2_inode.c test/stub_disk.c port
 run:
 ./test_ext2_inode
 */
-int main() {
-    _superblock.s_free_inodes_count = 128;
-    _superblock.s_blocks_per_group  = 64;
-    _superblock.s_free_blocks_count = 128;
+int main()
+{
+    // Inisialisasi superblock dengan benar
+    _superblock.s_inodes_per_group = INODES_PER_GROUP;
+    _superblock.s_blocks_per_group = BLOCKS_PER_GROUP;
+    _superblock.s_free_inodes_count = INODES_PER_GROUP * GROUPS_COUNT - 1; // Reserve inode 1
+    _superblock.s_free_blocks_count = BLOCKS_PER_GROUP * GROUPS_COUNT;
 
-    bgdt.table[0].bg_inode_bitmap = 0;
-    // memset(fake_disk, 0, sizeof(fake_disk));
-    
-    // Test allocate_node
+    // Inisialisasi block group descriptor
+    bgdt.table[0].bg_inode_bitmap = 4; // Lokasi bitmap inode group 0
+    bgdt.table[0].bg_block_bitmap = 3;
+    bgdt.table[0].bg_inode_table = 5;
+    _superblock.s_first_data_block = 1;
+
+    // Test allocate_node()
     uint32_t inode = allocate_node();
-    if (inode == 0) {
-        printf("FAILED: allocate_node() returned 0 (no free inode)\n");
-        // update inode
-        inode = 2;
-    }
+    assert(inode == 2); // Pastikan inode pertama yang dialokasi adalah 2
     printf("Allocated inode: %d\n", inode);
 
     // Test deallocate_node
@@ -66,4 +68,3 @@ int main() {
 
     return 0;
 }
-
