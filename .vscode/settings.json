@@ -1,7 +1,12 @@
 {
   "debug.onTaskErrors": "debugAnyway",
   "files.associations": {
-    "idt.h": "c"
+    "idt.h": "c",
+    "disk.h": "c",
+    "ext2_structs.h": "c",
+    "ext2_constants.h": "c",
+    "portio.h": "c",
+    "ext2_inode.h": "c"
   },
   "C_Cpp_Runner.cCompilerPath": "gcc",
   "C_Cpp_Runner.cppCompilerPath": "g++",
