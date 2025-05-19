@@ -28,9 +28,9 @@ OBJS := $(C_OBJS) $(ASM_OBJS)
 # Variables
 DISK_NAME      = storage
 
-run: all
+run: 
 	@qemu-system-i386 -s -drive file=$(OUTPUT_FOLDER)/$(DISK_NAME).bin,format=raw,if=ide,index=0,media=disk -cdrom $(OUTPUT_FOLDER)/$(ISO_NAME).iso
-all: build
+all: build run
 build: iso
 clean:
 	rm -rf *.o *.iso $(OUTPUT_FOLDER)/kernel

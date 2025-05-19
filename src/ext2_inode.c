@@ -5,6 +5,7 @@
 #include "header/driver/disk.h" // disk_read_block / disk_write_block
 #include <string.h>
 
+
 struct EXT2Superblock _superblock;
 struct EXT2BlockGroupDescriptorTable bgdt;
 
@@ -78,9 +79,8 @@ uint32_t inode_to_local(uint32_t inode)
 }
 
 uint32_t allocate_node(void)
-{
-    uint32_t bg = 0;
-    for (bg; bg < GROUPS_COUNT; ++bg)
+{   
+    for (uint32_t bg = 0; bg < GROUPS_COUNT; ++bg)
     {
         // load inode bitmap
         uint8_t buf[BLOCK_SIZE];

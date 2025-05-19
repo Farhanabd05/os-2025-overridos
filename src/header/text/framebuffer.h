@@ -63,4 +63,8 @@ void framebuffer_set_cursor(uint8_t r, uint8_t c);
  */
 void framebuffer_clear(void);
 
+void print_string(const char* str, int row, int col, uint8_t fg, uint8_t bg);
+// Fungsi untuk mencetak angka ke layar
+void print_number(uint32_t num, int row, int col, uint8_t fg, uint8_t bg);
+
 #endif

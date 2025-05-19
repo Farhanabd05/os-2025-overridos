@@ -3,6 +3,7 @@
 #define EXT2_DIRECTORY_H
 
 #include "ext2_structs.h"
+#include "ext2_inode.h"
 #include <stdint.h>
 #include <stddef.h>
 

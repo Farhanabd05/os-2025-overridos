@@ -1,6 +1,6 @@
 #include <stdint.h>
 #include <stddef.h>
-#include "header/stdlib/string.h"
+#include "../header/stdlib/string.h"
 
 void* memset(void *s, int c, size_t n) {
     uint8_t *buf = (uint8_t*) s;
@@ -42,4 +42,12 @@ void *memmove(void *dest, const void *src, size_t n) {
     }
 
     return dest;
+}
+
+int strlen(const char *str) {
+    int len = 0;
+    while (str[len] != '\0') {
+        len++;
+    }
+    return len;
 }

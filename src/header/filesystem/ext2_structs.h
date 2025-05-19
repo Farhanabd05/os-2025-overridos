@@ -65,7 +65,7 @@ struct EXT2InodeTable {
 struct EXT2DirectoryEntry {
     uint32_t inode;
     uint16_t rec_len;
-    uint16_t name_len;
+    uint8_t name_len;
     uint8_t  file_type;
 } __attribute__((packed));
 

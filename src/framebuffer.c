@@ -36,3 +36,30 @@ void framebuffer_clear(void) {
     }
 }
 
+void print_string(const char* str, int row, int col, uint8_t fg, uint8_t bg) {
+    int i = 0;
+    while (str[i] != '\0') {
+        framebuffer_write(row, col + i, str[i], fg, bg);
+        i++;
+    }
+}
+
+// Fungsi untuk mencetak angka ke layar
+void print_number(uint32_t num, int row, int col, uint8_t fg, uint8_t bg) {
+    char buffer[11];
+    int i = 0;
+    
+    if (num == 0) {
+        framebuffer_write(row, col, '0', fg, bg);
+        return;
+    }
+    
+    while (num > 0) {
+        buffer[i++] = (num % 10) + '0';
+        num /= 10;
+    }
+    
+    for (int j = 0; j < i; j++) {
+        framebuffer_write(row, col + j, buffer[i - j - 1], fg, bg);
+    }
+}
