@@ -111,10 +111,49 @@ void test_ext2_directory() {
 
     print_allocated_inodes(11, 0);
 
-    deallocate_node(inode);
-    remove_allocated_inode(inode);
-    disk_free_block(node.i_block[0]);
-    print_allocated_inodes(12, 0);
+    print_string("Testing ext2_read (file)...\n", 12, 0, green, black);
+
+    // 1) Alokasikan inode untuk file
+    uint32_t file_inode = allocate_node();
+    add_allocated_inode(file_inode);
+
+    // 2) Siapkan EXT2Inode: regular file, size dan blok data
+    struct EXT2Inode file_node = {0};
+    file_node.i_mode   = EXT2_S_IFREG;
+    const char *payload = "HiOS";
+    file_node.i_size   = (uint32_t)strlen(payload);
+    file_node.i_blocks = 1;
+
+    // 3) Alokasikan satu data block dan tulis konten
+    uint32_t data_blk = disk_alloc_block(0);
+    file_node.i_block[0] = data_blk;
+    sync_node(&file_node, file_inode);
+
+    struct BlockBuffer data_buf = {0};
+    memcpy(data_buf.buf, payload, file_node.i_size);
+    write_blocks(&data_buf, data_blk, 1);
+
+    // 4) Panggil read()
+    char read_buf[8] = {0};
+    struct EXT2DriverRequest freq = {
+        .buf           = read_buf,
+        .parent_inode  = file_inode,
+        .buffer_size   = sizeof(read_buf),
+        .is_directory  = false
+    };
+    int8_t rres = read(freq);
+
+    // 5) Verifikasi
+    if (rres == 0 && strncmp(read_buf, payload, file_node.i_size) == 0) {
+        print_string("PASS: read file content\n", 13, 0, green, black);
+    } else {
+        print_string("FAIL: read file content\n", 13, 0, red, black);
+    }
+
+    // Cleanup
+    deallocate_node(file_inode);
+    remove_allocated_inode(file_inode);
+    disk_free_block(data_blk);
 }
 
 

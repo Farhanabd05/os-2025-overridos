@@ -2,26 +2,6 @@
 
 // Add prototype for get_inode if not already included
 
-struct EXT2Inode get_inode(uint32_t inode) {
-    struct EXT2Inode result = {0};
-
-    if (inode == 0 || inode > _superblock.s_inodes_count) {
-        return result; // inode invalid, kembalikan inode kosong
-    }
-
-    uint32_t bg = inode_to_bgd(inode);
-    uint32_t local = inode_to_local(inode);
-    uint32_t inode_size = sizeof(struct EXT2Inode);
-    uint32_t per_block = BLOCK_SIZE / inode_size;
-    uint32_t blk_idx = local / per_block;
-    uint32_t offset = local % per_block;
-
-    uint8_t buf[BLOCK_SIZE];
-    read_blocks(buf, bgdt.table[bg].bg_inode_table + blk_idx, 1);
-
-    memcpy(&result, buf + offset * inode_size, inode_size);
-    return result;
-}
 
 /* Directory entry helpers */
 char *get_entry_name(void *entry) {

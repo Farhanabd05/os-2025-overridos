@@ -23,4 +23,5 @@ void allocate_node_blocks(void *ptr, struct EXT2Inode *node, uint32_t prefered_b
 
 uint32_t disk_alloc_block(uint32_t preferred_group);
 void disk_free_block(uint32_t block_num);
+struct EXT2Inode get_inode(uint32_t inode);
 #endif // EXT2_INODE_H

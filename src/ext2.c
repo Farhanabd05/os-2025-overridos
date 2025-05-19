@@ -1,5 +1,4 @@
 #include "header/filesystem/ext2.h"
-#include "header/filesystem/ext2_inode.h"
 
 const uint8_t fs_signature[BLOCK_SIZE] = {
     'C', 'o', 'u', 'r', 's', 'e', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ',  ' ',
@@ -146,4 +145,32 @@ void initialize_filesystem_ext2(void) {
         read_blocks(&b, 2, 1);
         memcpy(&bgdt, b.buf, sizeof(struct EXT2BlockGroupDescriptorTable));
     }
+}
+
+int8_t read(struct EXT2DriverRequest request) {
+    // Jika direktori, delegasikan ke read_directory
+    if (request.is_directory) {
+        return read_directory(&request);
+    }
+
+    // Baca inode file
+    struct EXT2Inode node = get_inode(request.parent_inode);
+    if (node.i_size == 0) {
+        return -1; // inode kosong atau invalid
+    }
+
+    // Hitung jumlah byte yang akan dibaca
+    uint32_t to_read = node.i_size;
+    if (to_read > request.buffer_size) {
+        to_read = request.buffer_size;
+    }
+
+    // Baca blok satu per satu
+    uint8_t *dst = (uint8_t *)request.buf;
+    uint32_t blocks = (to_read + BLOCK_SIZE - 1) / BLOCK_SIZE;
+    for (uint32_t i = 0; i < blocks; i++) {
+        read_blocks(dst + i * BLOCK_SIZE, node.i_block[i], 1);
+    }
+
+    return 0;
 }
