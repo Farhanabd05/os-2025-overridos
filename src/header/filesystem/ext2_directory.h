@@ -18,5 +18,6 @@ uint32_t get_dir_first_child_offset(void *ptr);
 void init_directory_table(struct EXT2Inode *node, uint32_t inode, uint32_t parent_inode);
 bool is_directory_empty(uint32_t inode);
 int8_t read_directory(struct EXT2DriverRequest *prequest);
+int8_t write_directory(struct EXT2DriverRequest *prequest);
 
 #endif // EXT2_DIRECTORY_H

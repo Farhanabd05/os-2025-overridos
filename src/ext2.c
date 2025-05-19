@@ -174,3 +174,314 @@ int8_t read(struct EXT2DriverRequest request) {
 
     return 0;
 }
+
+int8_t write(struct EXT2DriverRequest *request) {
+    // If it's a directory request, delegate to write_directory
+    if (request->is_directory) {
+        return write_directory(request);
+    }
+    
+    // Check if parent inode exists and is a directory
+    struct EXT2Inode parent_node = get_inode(request->parent_inode);
+    if (parent_node.i_size == 0 || !(parent_node.i_mode & EXT2_S_IFDIR)) {
+        return 2; // Parent directory invalid
+    }
+    
+    // Check if a file or folder with the same name already exists in parent directory
+    struct BlockBuffer dir_buf;
+    
+    // Search through all blocks of the directory
+    for (int block_idx = 0; block_idx < 12; block_idx++) { // Direct blocks only
+        if (parent_node.i_block[block_idx] == 0) {
+            break; // End of directory blocks
+        }
+        
+        read_blocks(&dir_buf, parent_node.i_block[block_idx], 1);
+        uint32_t offset = 0;
+        
+        while (offset < BLOCK_SIZE) {
+            struct EXT2DirectoryEntry *entry = get_directory_entry(&dir_buf, offset);
+            if (entry->rec_len == 0) break; // Invalid entry, end of entries
+            
+            if (entry->inode != 0) {
+                char *entry_name = get_entry_name(entry);
+                if (entry->name_len == request->name_len && 
+                    memcmp(entry_name, request->name, request->name_len) == 0) {
+                    return 1; // Entry with same name already exists
+                }
+            }
+            
+            offset += entry->rec_len;
+        }
+    }
+    
+    // Allocate inode for new file
+    uint32_t new_inode = allocate_node();
+    if (new_inode == 0) return -1; // Failed to allocate inode
+    
+    // Create and initialize the inode data structure
+    struct EXT2Inode file_node = {0};
+    file_node.i_mode = EXT2_S_IFREG; // Regular file
+    file_node.i_size = request->buffer_size;
+    
+    // Calculate needed blocks and allocate them (First Fit Algorithm)
+    uint32_t blocks_needed = (request->buffer_size + BLOCK_SIZE - 1) / BLOCK_SIZE;
+    file_node.i_blocks = blocks_needed * 2;  // EXT2 counts in 512-byte chunks
+    
+    // Allocate data blocks and write data
+    uint8_t *src = (uint8_t *)request->buf;
+    for (uint32_t i = 0; i < blocks_needed; i++) {
+        uint32_t block = disk_alloc_block(0); // First fit algorithm
+        if (block == 0) {
+            // Cleanup if allocation fails
+            for (uint32_t j = 0; j < i; j++) {
+                disk_free_block(file_node.i_block[j]);
+            }
+            deallocate_node(new_inode);
+            return -1;
+        }
+        
+        file_node.i_block[i] = block;
+        
+        // Write data to block
+        struct BlockBuffer data_buf = {0};
+        uint32_t bytes_to_write = request->buffer_size - (i * BLOCK_SIZE);
+        if (bytes_to_write > BLOCK_SIZE) bytes_to_write = BLOCK_SIZE;
+        
+        memcpy(data_buf.buf, src + (i * BLOCK_SIZE), bytes_to_write);
+        write_blocks(&data_buf, block, 1);
+    }
+    
+    // Update inode on disk
+    sync_node(&file_node, new_inode);
+    
+    // --- Now find a place to add the directory entry ---
+    
+    // First try to find a deleted entry we can reuse or append to existing entries
+    bool entry_added = false;
+    
+    for (int block_idx = 0; block_idx < 12; block_idx++) { // Direct blocks only
+        if (parent_node.i_block[block_idx] == 0) {
+            break; // End of directory blocks
+        }
+        
+        read_blocks(&dir_buf, parent_node.i_block[block_idx], 1);
+        uint32_t offset = 0;
+        struct EXT2DirectoryEntry *last_entry = NULL;
+        
+        // First pass: look for deleted entries to reuse
+        while (offset < BLOCK_SIZE) {
+            struct EXT2DirectoryEntry *entry = get_directory_entry(&dir_buf, offset);
+            if (entry->rec_len == 0) break; // Invalid entry
+            
+            // Found a deleted entry we can reuse
+            if (entry->inode == 0 && entry->rec_len >= get_entry_record_len(request->name_len)) {
+                // Reuse this slot
+                entry->inode = new_inode;
+                entry->name_len = request->name_len;
+                entry->file_type = EXT2_FT_REG_FILE;
+                memcpy(get_entry_name(entry), request->name, request->name_len);
+                write_blocks(&dir_buf, parent_node.i_block[block_idx], 1);
+                entry_added = true;
+                break;
+            }
+            
+            last_entry = entry;
+            offset += entry->rec_len;
+        }
+        
+        // If we added the entry, we're done
+        if (entry_added) {
+            break;
+        }
+        
+        // If last_entry exists, try to append after it
+        if (last_entry) {
+            // Calculate remaining space after the last entry's actual size
+            uint16_t actual_last_len = get_entry_record_len(last_entry->name_len);
+            uint32_t remaining_space = last_entry->rec_len - actual_last_len;
+            
+            // If we have enough space, add the entry
+            if (remaining_space >= get_entry_record_len(request->name_len)) {
+                // Adjust the record length of the last entry to its actual size
+                last_entry->rec_len = actual_last_len;
+                
+                // Create the new entry after the last one
+                struct EXT2DirectoryEntry *new_entry = (struct EXT2DirectoryEntry *)((uint8_t *)last_entry + actual_last_len);
+                new_entry->inode = new_inode;
+                new_entry->name_len = request->name_len;
+                new_entry->file_type = EXT2_FT_REG_FILE;
+                new_entry->rec_len = remaining_space;
+                memcpy(get_entry_name(new_entry), request->name, request->name_len);
+                
+                write_blocks(&dir_buf, parent_node.i_block[block_idx], 1);
+                entry_added = true;
+                break;
+            }
+        }
+    }
+    
+    // If we added the entry, we're done
+    if (entry_added) {
+        return 0;
+    }
+    
+    // If we get here, we need to allocate a new block for the directory
+    uint32_t new_dir_block = disk_alloc_block(0);
+    if (new_dir_block == 0) {
+        // Clean up allocated resources
+        for (uint32_t i = 0; i < blocks_needed; i++) {
+            disk_free_block(file_node.i_block[i]);
+        }
+        deallocate_node(new_inode);
+        return -1;
+    }
+    
+    // Find an empty block pointer slot in the directory inode
+    int empty_block_idx = -1;
+    for (int i = 0; i < 12; i++) { // Direct blocks only for simplicity
+        if (parent_node.i_block[i] == 0) {
+            empty_block_idx = i;
+            break;
+        }
+    }
+    
+    if (empty_block_idx == -1) {
+        // No space for additional blocks in directory inode
+        disk_free_block(new_dir_block);
+        for (uint32_t i = 0; i < blocks_needed; i++) {
+            disk_free_block(file_node.i_block[i]);
+        }
+        deallocate_node(new_inode);
+        return -1;
+    }
+    
+    // Initialize the new directory block
+    struct BlockBuffer new_dir_buf = {0};
+    struct EXT2DirectoryEntry *new_entry = (struct EXT2DirectoryEntry *)new_dir_buf.buf;
+    new_entry->inode = new_inode;
+    new_entry->name_len = request->name_len;
+    new_entry->file_type = EXT2_FT_REG_FILE;
+    new_entry->rec_len = BLOCK_SIZE; // Use the whole block
+    memcpy(get_entry_name(new_entry), request->name, request->name_len);
+    
+    // Update directory inode and write blocks
+    parent_node.i_block[empty_block_idx] = new_dir_block;
+    parent_node.i_size += BLOCK_SIZE;
+    parent_node.i_blocks += 2;  // EXT2 counts in 512-byte units
+    sync_node(&parent_node, request->parent_inode);
+    write_blocks(&new_dir_buf, new_dir_block, 1);
+
+    return 0;
+}
+
+/* Delete file or directory from the filesystem */
+int8_t remove(struct EXT2DriverRequest request) {
+    // Check if parent inode exists and is a directory
+    struct EXT2Inode parent_node = get_inode(request.parent_inode);
+    if (parent_node.i_size == 0 || !(parent_node.i_mode & EXT2_S_IFDIR)) {
+        return 2; // Parent directory invalid
+    }
+    
+    // Find the entry in parent directory
+    struct BlockBuffer dir_buf;
+    uint32_t target_inode = 0;
+    struct EXT2DirectoryEntry *target_entry = NULL;
+    uint32_t target_block_idx = 0;
+    uint32_t prev_offset = 0;
+    struct EXT2DirectoryEntry *prev_entry = NULL;
+    
+    // Iterate through directory blocks
+    for (int block_idx = 0; block_idx < 12; block_idx++) {
+        if (parent_node.i_block[block_idx] == 0) {
+            break; // End of directory blocks
+        }
+        
+        read_blocks(&dir_buf, parent_node.i_block[block_idx], 1);
+        
+        uint32_t offset = 0;
+        prev_offset = 0;
+        prev_entry = NULL;
+        
+        while (offset < BLOCK_SIZE) {
+            struct EXT2DirectoryEntry *entry = get_directory_entry(&dir_buf, offset);
+            if (entry->rec_len == 0) break;
+            
+            if (entry->inode != 0) {
+                if (entry->name_len == request.name_len && 
+                    memcmp(get_entry_name(entry), request.name, request.name_len) == 0) {
+                    target_inode = entry->inode;
+                    target_entry = entry;
+                    target_block_idx = block_idx;
+                    break;
+                }
+            }
+            
+            prev_entry = entry;
+            prev_offset = offset;
+            offset += entry->rec_len;
+        }
+        
+        if (target_inode != 0) break;
+    }
+    
+    if (target_inode == 0) {
+        return 1; // Entry not found
+    }
+    
+    // Get the inode of the entry to be removed
+    struct EXT2Inode target_node = get_inode(target_inode);
+    
+    // Check if it's a directory and not empty
+    if (target_node.i_mode & EXT2_S_IFDIR) {
+        if (!is_directory_empty(target_inode)) {
+            return 2; // Directory not empty
+        }
+        
+        // If this is a directory, decrement the used directory count in BGD
+        uint32_t bg = inode_to_bgd(target_inode);
+        if (bgdt.table[bg].bg_used_dirs_count > 0) {
+            bgdt.table[bg].bg_used_dirs_count--;
+        }
+        
+        // Write BGDT back
+        struct BlockBuffer bgdt_buf;
+        memcpy(bgdt_buf.buf, &bgdt, sizeof(bgdt));
+        write_blocks(&bgdt_buf, BGDT_SECTOR, 1);
+    }
+    
+    // Free all data blocks associated with the inode
+    for (uint32_t i = 0; i < 12; i++) { // Direct blocks only for simplicity
+        if (target_node.i_block[i] != 0) {
+            disk_free_block(target_node.i_block[i]);
+        } else {
+            break;
+        }
+    }
+    
+    // Free the inode
+    deallocate_node(target_inode);
+    
+    // Mark the directory entry as unused (set inode to 0)
+    // Read the block again since it might have been modified
+    read_blocks(&dir_buf, parent_node.i_block[target_block_idx], 1);
+    target_entry = get_directory_entry(&dir_buf, prev_offset + prev_entry->rec_len);
+    
+    // Two options:
+    // 1. If it's the first entry in the block, just mark it as unused
+    // 2. If it's not the first entry, merge it with the previous entry
+    
+    if (prev_entry == NULL || prev_offset == 0) {
+        // It's the first entry, just mark it as unused
+        target_entry->inode = 0;
+    } else {
+        // Merge with previous entry by extending its rec_len
+        prev_entry = get_directory_entry(&dir_buf, prev_offset);
+        prev_entry->rec_len += target_entry->rec_len;
+    }
+    
+    // Write back the directory block
+    write_blocks(&dir_buf, parent_node.i_block[target_block_idx], 1);
+    
+    return 0;
+}

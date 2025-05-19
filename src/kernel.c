@@ -156,6 +156,150 @@ void test_ext2_directory() {
     disk_free_block(data_blk);
 }
 
+void test_write() {
+    print_string("Testing ext2_write...\n", 14, 0, green, black);
+    
+    // Test writing a regular file
+    const char *test_data = "Hello from EXT2 filesystem!";
+    uint32_t data_len = strlen(test_data);
+    
+    // Create the request
+    struct EXT2DriverRequest write_req = {
+        .buf = (void*)test_data,
+        .name = "test.txt",
+        .name_len = 8,
+        .parent_inode = 1, // Root directory
+        .buffer_size = data_len,
+        .is_directory = false
+    };
+    
+    // Call write function
+    int8_t result = write(&write_req);
+    if (result == 0) {
+        print_string("PASS: write file success\n", 15, 0, green, black);
+    } else {
+        print_string("FAIL: write file returned error code ", 15, 0, red, black);
+        print_number(result, 15, 40, red, black);
+        print_string("\n", 15, 45, red, black);
+    }
+    
+    // Test reading the file back
+    char read_buf[64] = {0};
+    struct EXT2DirectoryEntry entries[8];
+    struct EXT2DriverRequest dir_req = {
+        .buf = entries,
+        .parent_inode = 1, // Root directory
+        .buffer_size = sizeof(entries),
+        .is_directory = true
+    };
+    
+    // Read the directory to find our file
+    read_directory(&dir_req);
+    
+    // Find our test.txt file
+    uint32_t file_inode = 0;
+    for (uint32_t offset = 0; offset < dir_req.buffer_size;) {
+        struct EXT2DirectoryEntry *entry = (struct EXT2DirectoryEntry *)((uint8_t*)entries + offset);
+        if (entry->inode == 0) break;
+        
+        char *name = get_entry_name(entry);
+        if (entry->name_len == 8 && memcmp(name, "test.txt", 8) == 0) {
+            file_inode = entry->inode;
+            break;
+        }
+        offset += entry->rec_len;
+    }
+    
+    if (file_inode != 0) {
+        print_string("PASS: found file in directory\n", 16, 0, green, black);
+        
+        // Read the file content
+        struct EXT2DriverRequest read_req = {
+            .buf = read_buf,
+            .parent_inode = file_inode,
+            .buffer_size = sizeof(read_buf),
+            .is_directory = false
+        };
+        
+        int8_t read_result = read(read_req);
+        if (read_result == 0 && memcmp(read_buf, test_data, data_len) == 0) {
+            print_string("PASS: file content matches\n", 17, 0, green, black);
+        } else {
+            print_string("FAIL: file content doesn't match\n", 17, 0, red, black);
+        }
+    } else {
+        print_string("FAIL: could not find file in directory\n", 16, 0, red, black);
+    }
+    
+}
+
+void test_remove() {
+    print_string("Testing ext2_remove...\n", 19, 0, green, black);
+    
+    // First create a test file if it doesn't exist
+    const char *test_data = "This file will be deleted";
+    uint32_t data_len = strlen(test_data);
+    
+    struct EXT2DriverRequest write_req = {
+        .buf = (void*)test_data,
+        .name = "delete.me",
+        .name_len = 9,
+        .parent_inode = 1, // Root directory
+        .buffer_size = data_len,
+        .is_directory = false
+    };
+    
+    // Create the file
+    write(&write_req);
+    
+    // Now try to remove it
+    struct EXT2DriverRequest remove_req = {
+        .name = "delete.me",
+        .name_len = 9,
+        .parent_inode = 1, // Root directory
+        .is_directory = false
+    };
+    
+    int8_t remove_result = remove(remove_req);
+    if (remove_result == 0) {
+        print_string("PASS: file removed successfully\n", 20, 0, green, black);
+        
+        // Verify file no longer exists by checking directory entries
+        struct EXT2DirectoryEntry entries[8];
+        struct EXT2DriverRequest dir_req = {
+            .buf = entries,
+            .parent_inode = 1, // Root directory
+            .buffer_size = sizeof(entries),
+            .is_directory = true
+        };
+        
+        read_directory(&dir_req);
+        
+        bool file_exists = false;
+        for (uint32_t offset = 0; offset < dir_req.buffer_size;) {
+            struct EXT2DirectoryEntry *entry = (struct EXT2DirectoryEntry *)((uint8_t*)entries + offset);
+            if (entry->inode == 0) break;
+            
+            char *name = get_entry_name(entry);
+            if (entry->name_len == 9 && memcmp(name, "delete.me", 9) == 0) {
+                file_exists = true;
+                break;
+            }
+            offset += entry->rec_len;
+        }
+        
+        if (!file_exists) {
+            print_string("PASS: file no longer exists in directory\n", 21, 0, green, black);
+        } else {
+            print_string("FAIL: file still exists in directory\n", 21, 0, red, black);
+        }
+    } else {
+        print_string("FAIL: remove file returned error code ", 20, 0, red, black);
+        print_number(remove_result, 20, 40, red, black);
+        print_string("\n", 20, 45, red, black);
+    }
+}
+
 
 void kernel_setup(void) {
     load_gdt(&_gdt_gdtr);
@@ -177,6 +321,8 @@ void kernel_setup(void) {
     initialize_filesystem_ext2();
     test_ext2_inode();
     test_ext2_directory();
+    // test_write();
+    test_remove();
     while (true) {
         char c;
         get_keyboard_buffer(&c);
