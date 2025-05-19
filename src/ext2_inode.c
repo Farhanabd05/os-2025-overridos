@@ -185,12 +185,82 @@ void allocate_node_blocks(void *ptr, struct EXT2Inode *node, uint32_t prefered_b
     {
         uint32_t blk = disk_alloc_block(prefered_bgd);
         node->i_block[idx] = blk;
-        // pindahkan ptr ke blok ke-(idx)
         write_blocks((uint8_t *)ptr + idx * BLOCK_SIZE, blk, 1);
         idx++;
         needed--;
     }
-    // Note: indirect/double-indirect omitted for brevity
+
+    // Indirect block (single)
+    if (needed > 0)
+    {
+        uint32_t indirect_blk = disk_alloc_block(prefered_bgd);
+        node->i_block[12] = indirect_blk;
+        uint32_t indirect_buf[BLOCK_SIZE / 4] = {0};
+        for (uint32_t i = 0; i < BLOCK_SIZE / 4 && needed; i++)
+        {
+            uint32_t blk = disk_alloc_block(prefered_bgd);
+            indirect_buf[i] = blk;
+            write_blocks((uint8_t *)ptr + idx * BLOCK_SIZE, blk, 1);
+            idx++;
+            needed--;
+        }
+        write_blocks(indirect_buf, indirect_blk, 1);
+    }
+
+    // Double indirect block
+    if (needed > 0)
+    {
+        uint32_t double_indirect_blk = disk_alloc_block(prefered_bgd);
+        node->i_block[13] = double_indirect_blk;
+        uint32_t dbl_indirect_buf[BLOCK_SIZE / 4] = {0};
+        for (uint32_t i = 0; i < BLOCK_SIZE / 4 && needed; i++)
+        {
+            uint32_t indirect_blk = disk_alloc_block(prefered_bgd);
+            dbl_indirect_buf[i] = indirect_blk;
+            uint32_t indirect_buf[BLOCK_SIZE / 4] = {0};
+            for (uint32_t j = 0; j < BLOCK_SIZE / 4 && needed; j++)
+            {
+                uint32_t blk = disk_alloc_block(prefered_bgd);
+                indirect_buf[j] = blk;
+                write_blocks((uint8_t *)ptr + idx * BLOCK_SIZE, blk, 1);
+                idx++;
+                needed--;
+            }
+            write_blocks(indirect_buf, indirect_blk, 1);
+        }
+        write_blocks(dbl_indirect_buf, double_indirect_blk, 1);
+    }
+
+    // Triple indirect block
+    if (needed > 0)
+    {
+        uint32_t triple_indirect_blk = disk_alloc_block(prefered_bgd);
+        node->i_block[14] = triple_indirect_blk;
+        uint32_t tpl_indirect_buf[BLOCK_SIZE / 4] = {0};
+        for (uint32_t i = 0; i < BLOCK_SIZE / 4 && needed; i++)
+        {
+            uint32_t double_indirect_blk = disk_alloc_block(prefered_bgd);
+            tpl_indirect_buf[i] = double_indirect_blk;
+            uint32_t dbl_indirect_buf[BLOCK_SIZE / 4] = {0};
+            for (uint32_t j = 0; j < BLOCK_SIZE / 4 && needed; j++)
+            {
+                uint32_t indirect_blk = disk_alloc_block(prefered_bgd);
+                dbl_indirect_buf[j] = indirect_blk;
+                uint32_t indirect_buf[BLOCK_SIZE / 4] = {0};
+                for (uint32_t k = 0; k < BLOCK_SIZE / 4 && needed; k++)
+                {
+                    uint32_t blk = disk_alloc_block(prefered_bgd);
+                    indirect_buf[k] = blk;
+                    write_blocks((uint8_t *)ptr + idx * BLOCK_SIZE, blk, 1);
+                    idx++;
+                    needed--;
+                }
+                write_blocks(indirect_buf, indirect_blk, 1);
+            }
+            write_blocks(dbl_indirect_buf, double_indirect_blk, 1);
+        }
+        write_blocks(tpl_indirect_buf, triple_indirect_blk, 1);
+    }
 }
 
 

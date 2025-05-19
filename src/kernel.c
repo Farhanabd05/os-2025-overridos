@@ -185,30 +185,8 @@ void test_write() {
     
     // Test reading the file back
     char read_buf[64] = {0};
-    struct EXT2DirectoryEntry entries[8];
-    struct EXT2DriverRequest dir_req = {
-        .buf = entries,
-        .parent_inode = 1, // Root directory
-        .buffer_size = sizeof(entries),
-        .is_directory = true
-    };
-    
     // Read the directory to find our file
-    read_directory(&dir_req);
-    
-    // Find our test.txt file
-    uint32_t file_inode = 0;
-    for (uint32_t offset = 0; offset < dir_req.buffer_size;) {
-        struct EXT2DirectoryEntry *entry = (struct EXT2DirectoryEntry *)((uint8_t*)entries + offset);
-        if (entry->inode == 0) break;
-        
-        char *name = get_entry_name(entry);
-        if (entry->name_len == 8 && memcmp(name, "test.txt", 8) == 0) {
-            file_inode = entry->inode;
-            break;
-        }
-        offset += entry->rec_len;
-    }
+    uint32_t file_inode = find_file_inode(1, "test.txt", 8);
     
     if (file_inode != 0) {
         print_string("PASS: found file in directory\n", 16, 0, green, black);
@@ -265,28 +243,8 @@ void test_remove() {
         print_string("PASS: file removed successfully\n", 20, 0, green, black);
         
         // Verify file no longer exists by checking directory entries
-        struct EXT2DirectoryEntry entries[8];
-        struct EXT2DriverRequest dir_req = {
-            .buf = entries,
-            .parent_inode = 1, // Root directory
-            .buffer_size = sizeof(entries),
-            .is_directory = true
-        };
-        
-        read_directory(&dir_req);
-        
-        bool file_exists = false;
-        for (uint32_t offset = 0; offset < dir_req.buffer_size;) {
-            struct EXT2DirectoryEntry *entry = (struct EXT2DirectoryEntry *)((uint8_t*)entries + offset);
-            if (entry->inode == 0) break;
-            
-            char *name = get_entry_name(entry);
-            if (entry->name_len == 9 && memcmp(name, "delete.me", 9) == 0) {
-                file_exists = true;
-                break;
-            }
-            offset += entry->rec_len;
-        }
+        uint32_t file_inode = find_file_inode(1, "delete.me", 9);
+        bool file_exists = (file_inode != 0);
         
         if (!file_exists) {
             print_string("PASS: file no longer exists in directory\n", 21, 0, green, black);

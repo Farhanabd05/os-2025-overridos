@@ -19,5 +19,6 @@ void init_directory_table(struct EXT2Inode *node, uint32_t inode, uint32_t paren
 bool is_directory_empty(uint32_t inode);
 int8_t read_directory(struct EXT2DriverRequest *prequest);
 int8_t write_directory(struct EXT2DriverRequest *prequest);
+bool find_file_inode(uint32_t parent_inode, const char *name, uint32_t name_len);
 
 #endif // EXT2_DIRECTORY_H

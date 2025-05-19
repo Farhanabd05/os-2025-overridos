@@ -277,3 +277,27 @@ int8_t write_directory(struct EXT2DriverRequest *prequest) {
     
     return 0;
 }
+
+bool find_file_inode(uint32_t parent_inode, const char *name, uint32_t name_len) {
+    struct EXT2DirectoryEntry entries[8];
+    struct EXT2DriverRequest dir_req = {
+        .buf = entries,
+        .parent_inode = parent_inode,
+        .buffer_size = sizeof(entries),
+        .is_directory = true
+    };
+    
+    read_directory(&dir_req);
+    
+    for (uint32_t offset = 0; offset < dir_req.buffer_size;) {
+        struct EXT2DirectoryEntry *entry = (struct EXT2DirectoryEntry *)((uint8_t*)entries + offset);
+        if (entry->inode == 0) break;
+        
+        char *entry_name = get_entry_name(entry);
+        if (entry->name_len == name_len && memcmp(entry_name, name, name_len) == 0) {
+            return entry->inode;
+        }
+        offset += entry->rec_len;
+    }
+    return 0;
+}
