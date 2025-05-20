@@ -1,4 +1,5 @@
 #include "header/kernel-entrypoint.h"
+#include "header/memory/paging.h"
 #include "header/cpu/idt.h"
 #include "header/text/framebuffer.h"
 #include "header/driver/keyboard.h"
@@ -258,7 +259,83 @@ void test_remove() {
     }
 }
 
+void test_paging(void) {
+    print_string("=== PAGING IMPLEMENTATION TEST ===\n", 35, 0, green, black);
+    
+    // Test 1: Memory Availability Check
+    print_string("Test 1: Memory availability check... ", 37, 0, green, black);
+    bool check_result = paging_allocate_check(PAGE_FRAME_SIZE);
+    if (check_result) {
+        print_string("PASSED\n", 7, 0, green, black);
+    } else {
+        print_string("FAILED\n", 7, 0, red, black);
+        print_string("  Not enough free memory available\n", 35, 0, red, black);
+    }
+    
+    // Test 2: Page Frame Allocation
+    print_string("Test 2: Page frame allocation... ", 33, 0, green, black);
+    void* virtual_addr = (void*)0x400000;  // 4MB address
+    bool alloc_result = paging_allocate_user_page_frame(&_paging_kernel_page_directory, virtual_addr);
+    if (alloc_result) {
+        print_string("PASSED\n", 7, 0, green, black);
+        
+        // Test 3: Memory Access Test
+        print_string("Test 3: Memory access test... ", 30, 0, green, black);
+        int access_success = 1;
+        
+        // Using a try-catch block pattern with inline assembly
+        asm volatile(
+            "movl $0x12345678, %%eax\n"  // Test value
+            "movl %%eax, (%0)\n"         // Write to allocated memory
+            "movl (%0), %%ebx\n"         // Read back
+            "cmpl %%eax, %%ebx\n"        // Compare
+            "je 1f\n"                    // Jump if equal
+            "movl $0, %1\n"              // Set access_success to false if not equal
+            "1:\n"
+            : "+r" (virtual_addr), "+r" (access_success)
+            : 
+            : "eax", "ebx", "memory"
+        );
+        
+        if (access_success) {
+            print_string("PASSED\n", 7, 0, green, black);
+            print_string("  Successfully wrote and read from allocated memory\n", 52, 0, green, black);
+        } else {
+            print_string("FAILED\n", 7, 0, red, black);
+            print_string("  Could not read/write allocated memory correctly\n", 50, 0, red, black);
+        }
+        
+        // Test 4: Free Page Frame
+        print_string("Test 4: Free page frame... ", 27, 0, green, black);
+        bool free_result = paging_free_user_page_frame(&_paging_kernel_page_directory, virtual_addr);
+        if (free_result) {
+            print_string("PASSED\n", 7, 0, green, black);
 
+            // Test 5: Verify Free Page
+            print_string("Test 5: Verify page frame was freed... ", 39, 0, green, black);
+
+            // Attempt to allocate the same frame again
+            bool realloc_result = paging_allocate_user_page_frame(&_paging_kernel_page_directory, virtual_addr);
+            if (realloc_result) {
+                print_string("PASSED\n", 7, 0, green, black);
+                
+                // Clean up after our test
+                paging_free_user_page_frame(&_paging_kernel_page_directory, virtual_addr);
+            } else {
+                print_string("FAILED\n", 7, 0, red, black);
+                print_string("  Could not reallocate the freed page frame\n", 44, 0, red, black);
+            }
+        } else {
+            print_string("FAILED\n", 7, 0, red, black);
+            print_string("  Could not free the allocated page frame\n", 42, 0, red, black);
+        }
+    } else {
+        print_string("FAILED\n", 7, 0, red, black);
+        print_string("  Could not allocate page frame\n", 32, 0, red, black);
+    }
+
+    print_string("\n=== PAGING TESTS COMPLETE ===\n", 32, 0, green, black);
+}
 void kernel_setup(void) {
     load_gdt(&_gdt_gdtr);
     pic_remap();
@@ -281,6 +358,7 @@ void kernel_setup(void) {
     test_ext2_directory();
     // test_write();
     test_remove();
+    test_paging();
     while (true) {
         char c;
         get_keyboard_buffer(&c);
