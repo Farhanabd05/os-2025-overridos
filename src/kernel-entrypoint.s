@@ -78,7 +78,6 @@ flush_cs:
     mov es, ax
     ret
 
-
 set_tss_register:
     mov ax, 0x28 | 0 ; GDT TSS Selector, ring 0
     ltr ax

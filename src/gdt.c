@@ -75,21 +75,58 @@ struct GlobalDescriptorTable global_descriptor_table = {
             .base_high          = 0x00
         },
         {
-            .segment_limit_high= (sizeof(struct TSSEntry) & (0xF << 16)) >> 16,
-            .segment_low       = sizeof(struct TSSEntry),
-            .base_high         = 0,
-            .base_mid          = 0,
-            .base_low          = 0,
-            .non_system        = 0,    // S bit
-            .type_bit          = 0x9,
-            .dpl               = 0,    // DPL
-            .present           = 1,    // P bit
-            .defaullt_operation= 1,    // D/B bit
-            .long_mode         = 0,    // L bit
-            .granularity       = 0,    // G bit
-        },
+            // User Mode Code Segment
+            .segment_low = 0xFFFF,
+            .base_low = 0x0000,
+            .base_mid = 0x00,
+            // Access Byte = 0xFA
+            .type_bit = 0xFA & 0xF, // 0xA or 1010
+            .non_system = (0xFA >> 4) & 0x1, // 1
+            .dpl = (0xFA >> 5) & 0x3, // 0b11
+            .present = (0xFA >> 7) & 0x1, // 1
+            .segment_limit_high = 0xF,
+            // Flags = 0xC
+            .available = 0xC & 0x1, // 0
+            .long_mode = (0xC >> 1) & 0x1, // 0
+            .defaullt_operation = (0xC >> 2) & 0x1, // 1
+            .granularity = (0xC >> 3) & 0x1, // 1
+            .base_high = 0x00
 
-        {0}
+        },
+        {
+            // User Mode Data Segment
+            .segment_low = 0xFFFF,
+            .base_low = 0x0000,
+            .base_mid = 0x00,
+            // Access Byte = 0xF2
+            .type_bit = 0xF2 & 0xF, // 0x2 or 0010
+            .non_system = (0xF2 >> 4) & 0x1, // 1
+            .dpl = (0xF2 >> 5) & 0x3, // 0b11
+            .present = (0xF2 >> 7) & 0x1, // 1
+            .segment_limit_high = 0xF,
+            // Flags = 0xC
+            .available = 0xC & 0x1, // 0
+            .long_mode = (0xC >> 1) & 0x1, // 0
+            .defaullt_operation = (0xC >> 2) & 0x1, // 1
+            .granularity = (0xC >> 3) & 0x1, // 1
+            .base_high = 0x00
+        },
+        {
+            // Task State Segment
+            .segment_limit_high = (sizeof(struct TSSEntry) & (0xF << 16)) >> 16,
+            .segment_low = sizeof(struct TSSEntry) & 0xFFFF,
+            .base_low = 0,
+            .base_mid = 0,
+            .base_high = 0,
+            .non_system = 0,
+            .type_bit = 0x9,
+            .dpl = 0,
+            .present = 1,
+            .defaullt_operation = 1,
+            .long_mode = 0,
+            .granularity = 0,
+            .available = 0,
+        }
     }
 };
 

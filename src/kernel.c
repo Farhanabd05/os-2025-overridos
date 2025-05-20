@@ -353,6 +353,7 @@ void kernel_setup(void) {
     int line_lengths[HEIGHT];
     
     keyboard_state_activate();
+    print_string("Shell loaded at address 0", 0, 0, green, black);
     initialize_filesystem_ext2();
     gdt_install_tss();
     set_tss_register();

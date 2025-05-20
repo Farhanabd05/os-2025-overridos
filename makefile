@@ -26,7 +26,7 @@ OBJS := $(C_OBJS) $(ASM_OBJS)
 ###############################################################################
 
 # Variables
-DISK_NAME      = sample-image
+DISK_NAME      = storage
 
 run: 
 	@qemu-system-i386 -s -S -drive file=$(OUTPUT_FOLDER)/$(DISK_NAME).bin,format=raw,if=ide,index=0,media=disk -cdrom $(OUTPUT_FOLDER)/$(ISO_NAME).iso

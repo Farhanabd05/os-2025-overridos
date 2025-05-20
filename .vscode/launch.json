@@ -15,7 +15,7 @@
             "externalConsole": false,
             "MIMode": "gdb",
             "miDebuggerPath": "gdb", // Sesuaikan jika gdb tidak ada di PATH
-            "miDebuggerServerAddress": "localhost:1234",
+            // "miDebuggerServerAddress": "localhost:1234",
             "setupCommands": [
                 {
                     "description": "Enable pretty-printing for gdb",
