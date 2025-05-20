@@ -60,6 +60,8 @@
 #define IRQ_PRIMARY_ATA  14
 #define IRQ_SECOND_ATA   15
 
+#define STACK_SEGMENT_FAULT         0xC
+#define GENERAL_PROTECTION_FAULT    0xD
 #define PAGE_FAULT 0xE
 
 /**

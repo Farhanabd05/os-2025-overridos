@@ -229,8 +229,14 @@ void test_remove() {
     };
     
     // Create the file
-    write(&write_req);
-    
+    int8_t result = write(&write_req);
+    if (result == 0) {
+        print_string("PASS: write file success\n", 15, 0, green, black);
+    } else {
+        print_string("FAIL: write file returned error code ", 15, 0, red, black);
+        print_number(result, 15, 40, red, black);
+        print_string("\n", 15, 45, red, black);
+    }
     // Now try to remove it
     struct EXT2DriverRequest remove_req = {
         .name = "delete.me",
@@ -343,7 +349,7 @@ void kernel_setup(void) {
     activate_keyboard_interrupt();
     framebuffer_clear();
     framebuffer_set_cursor(0, 0);
-    
+    // *((uint8_t*) 0x500000) = 1;
     // Test Disk Connection with Kernel -- For Debugging Purpose -- Result = Works!
     // struct BlockBuffer b;
     // for (int i = 0; i < 512; i++) b.buf[i] = i % 16;

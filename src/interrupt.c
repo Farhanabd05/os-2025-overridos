@@ -49,15 +49,31 @@ void main_interrupt_handler(struct InterruptFrame frame)
 {
     switch (frame.int_number)
     {
-    case PIC1_OFFSET + IRQ_KEYBOARD:
-        keyboard_isr();
-        break;
-        // ...
-    case  PAGE_FAULT:
-        // Handle page fault
-        __asm__("hlt");
-        break;
-    }
+  case STACK_SEGMENT_FAULT:
+    // Handle stack segment fault
+    __asm__("hlt");
+    break;
+
+  case PAGE_FAULT:
+    // Handle page fault
+    __asm__("hlt");
+    break;
+
+  // Keyboard ISR Interrupt Vector, chip reserves up to 0x20 for process
+  // exception
+  case PIC1_OFFSET + IRQ_KEYBOARD:
+    keyboard_isr();
+    break;
+
+  case GENERAL_PROTECTION_FAULT:
+    // Handle general protection fault
+    __asm__("hlt");
+    break;
+default:
+    // Handle other interrupts
+    __asm__("hlt");
+    break;
+  }
 }
 
 void set_tss_kernel_current_stack(void) {
