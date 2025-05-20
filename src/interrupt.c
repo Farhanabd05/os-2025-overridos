@@ -3,7 +3,7 @@
 #include "header/driver/keyboard.h"
 
 struct TSSEntry _interrupt_tss_entry = {
-        .ss0  = GDT_KERNEL_DATA_SEGMENT_SELECTOR,
+    .ss0  = GDT_KERNEL_DATA_SEGMENT_SELECTOR,
 };
 
 void io_wait(void) {
@@ -49,37 +49,21 @@ void main_interrupt_handler(struct InterruptFrame frame)
 {
     switch (frame.int_number)
     {
-  case STACK_SEGMENT_FAULT:
-    // Handle stack segment fault
-    __asm__("hlt");
-    break;
-
-  case PAGE_FAULT:
-    // Handle page fault
-    __asm__("hlt");
-    break;
-
-  // Keyboard ISR Interrupt Vector, chip reserves up to 0x20 for process
-  // exception
-  case PIC1_OFFSET + IRQ_KEYBOARD:
-    keyboard_isr();
-    break;
-
-  case GENERAL_PROTECTION_FAULT:
-    // Handle general protection fault
-    __asm__("hlt");
-    break;
-default:
-    // Handle other interrupts
-    __asm__("hlt");
-    break;
-  }
+    case PIC1_OFFSET + IRQ_KEYBOARD:
+        keyboard_isr();
+        break;
+        // ...
+    case  PAGE_FAULT:
+        // Handle page fault
+        __asm__("hlt");
+        break;
+    }
 }
 
 void set_tss_kernel_current_stack(void) {
-        uint32_t stack_ptr;
-        // Reading base stack frame instead esp
-        __asm__ volatile ("mov %%ebp, %0": "=r"(stack_ptr) : /* <Empty> */);
-        // Add 8 because 4 for ret address and other 4 is for stack_ptr variable
-        _interrupt_tss_entry.esp0 = stack_ptr + 8; 
+    uint32_t stack_ptr;
+    // Reading base stack frame instead esp
+    __asm__ volatile ("mov %%ebp, %0": "=r"(stack_ptr) : /* <Empty> */);
+    // Add 8 because 4 for ret address and other 4 is for stack_ptr variable
+    _interrupt_tss_entry.esp0 = stack_ptr + 8; 
 }

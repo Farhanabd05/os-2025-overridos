@@ -60,8 +60,6 @@
 #define IRQ_PRIMARY_ATA  14
 #define IRQ_SECOND_ATA   15
 
-#define STACK_SEGMENT_FAULT         0xC
-#define GENERAL_PROTECTION_FAULT    0xD
 #define PAGE_FAULT 0xE
 
 /**
@@ -159,6 +157,7 @@ void pic_remap(void);
  /**
  * TSSEntry, Task State Segment. Used when jumping back to ring 0 / kernel
  */
+extern struct TSSEntry _interrupt_tss_entry;
 struct TSSEntry {
     uint32_t prev_tss; // Previous TSS 
     uint32_t esp0;     // Stack pointer to load when changing to kernel mode

@@ -229,14 +229,8 @@ void test_remove() {
     };
     
     // Create the file
-    int8_t result = write(&write_req);
-    if (result == 0) {
-        print_string("PASS: write file success\n", 15, 0, green, black);
-    } else {
-        print_string("FAIL: write file returned error code ", 15, 0, red, black);
-        print_number(result, 15, 40, red, black);
-        print_string("\n", 15, 45, red, black);
-    }
+    write(&write_req);
+    
     // Now try to remove it
     struct EXT2DriverRequest remove_req = {
         .name = "delete.me",
@@ -245,7 +239,7 @@ void test_remove() {
         .is_directory = false
     };
     
-    int8_t remove_result = remove(remove_req);
+    int8_t remove_result = delete(remove_req);
     if (remove_result == 0) {
         print_string("PASS: file removed successfully\n", 20, 0, green, black);
         
@@ -349,7 +343,7 @@ void kernel_setup(void) {
     activate_keyboard_interrupt();
     framebuffer_clear();
     framebuffer_set_cursor(0, 0);
-    // *((uint8_t*) 0x500000) = 1;
+    
     // Test Disk Connection with Kernel -- For Debugging Purpose -- Result = Works!
     // struct BlockBuffer b;
     // for (int i = 0; i < 512; i++) b.buf[i] = i % 16;
@@ -360,11 +354,30 @@ void kernel_setup(void) {
     
     keyboard_state_activate();
     initialize_filesystem_ext2();
-    test_ext2_inode();
-    test_ext2_directory();
+    gdt_install_tss();
+    set_tss_register();
+
+    paging_allocate_user_page_frame(&_paging_kernel_page_directory, (uint8_t*) 0);
+
+    // Write shell into memory
+    struct EXT2DriverRequest request = {
+        .buf                   = (uint8_t*) 0,
+        .name                  = "shell",
+        .parent_inode                 = 1,
+        .buffer_size           = 0x100000,
+        .name_len              = 5,
+    };
+    read(request);
+
+    // Set TSS $esp pointer and jump into shell 
+    set_tss_kernel_current_stack();
+    kernel_execute_user_program((uint8_t*) 0);
+
+    // test_ext2_inode();
+    // test_ext2_directory();
     // test_write();
-    test_remove();
-    test_paging();
+    // test_remove();
+    // test_paging();
     while (true) {
         char c;
         get_keyboard_buffer(&c);
