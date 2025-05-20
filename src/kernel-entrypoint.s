@@ -1,6 +1,7 @@
 global loader       ; the entry symbol for ELF
 global load_gdt     ; load GDT table
 global kernel_execute_user_program ; execute initial user program from kernel
+global set_tss_register ; set tss register
 extern kernel_setup ; kernel
 extern _paging_kernel_page_directory ; kernel page directory
 
