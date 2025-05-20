@@ -175,6 +175,23 @@ int8_t read(struct EXT2DriverRequest request) {
     return 0;
 }
 
+bool check_directory(uint32_t inode) {
+    if(inode > INODES_PER_GROUP*GROUPS_COUNT)return 0;
+
+	uint32_t inode_bgd = inode_to_bgd(inode);
+	uint32_t local_inode = inode_to_local(inode);
+	uint32_t i_table_entry = (local_inode-1)/INODES_PER_TABLE;
+	uint32_t i_t_inode_entry = (local_inode-1)%INODES_PER_TABLE;
+
+	struct BlockBuffer inode_table;
+	read_blocks(&inode_table,bgdt.table[inode_bgd].bg_inode_table+i_table_entry,1);
+	
+	struct EXT2Inode* inode_table_ptr = (struct EXT2Inode*) &inode_table;
+	inode_table_ptr+=i_t_inode_entry;
+
+	return (inode_table_ptr->i_mode == EXT2_S_IFDIR);
+}
+
 int8_t write(struct EXT2DriverRequest *request) {
     // If it's a directory request, delegate to write_directory
     if (request->is_directory) {
@@ -183,8 +200,12 @@ int8_t write(struct EXT2DriverRequest *request) {
     
     // Check if parent inode exists and is a directory
     struct EXT2Inode parent_node = get_inode(request->parent_inode);
-    if (parent_node.i_size == 0 || !(parent_node.i_mode & EXT2_S_IFDIR)) {
+    if(request->parent_inode <= 0 || request->parent_inode > INODES_PER_GROUP * GROUPS_COUNT) {
         return 2; // Parent directory invalid
+    }
+
+    if(!check_directory(request->parent_inode)) {
+        return 2; // Parent inode is not a directory
     }
     
     // Check if a file or folder with the same name already exists in parent directory
@@ -376,7 +397,7 @@ int8_t write(struct EXT2DriverRequest *request) {
 }
 
 /* Delete file or directory from the filesystem */
-int8_t remove(struct EXT2DriverRequest request) {
+int8_t delete(struct EXT2DriverRequest request) {
     // Check if parent inode exists and is a directory
     struct EXT2Inode parent_node = get_inode(request.parent_inode);
     if (parent_node.i_size == 0 || !(parent_node.i_mode & EXT2_S_IFDIR)) {

@@ -1,3 +1,4 @@
 *.o
 ext21.c
 ext21.h
+*.zip

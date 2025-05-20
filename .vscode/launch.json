@@ -1,6 +1,8 @@
 {
     "version": "0.2.0",
     "configurations": [
+        
+
         {
             "name": "Kernel",
             "type": "cppdbg",
@@ -12,11 +14,23 @@
             "environment": [],
             "externalConsole": false,
             "MIMode": "gdb",
+            "miDebuggerPath": "gdb", // Sesuaikan jika gdb tidak ada di PATH
+            // "miDebuggerServerAddress": "localhost:1234",
             "setupCommands": [
                 {
                     "description": "Enable pretty-printing for gdb",
                     "text": "-enable-pretty-printing",
                     "ignoreFailures": true
+                },
+                {
+                    "description": "Set Disassembly Flavor to Intel",
+                    "text": "set disassembly-flavor intel",
+                    "ignoreFailures": true
+                },
+                {
+                    "description": "Load user shell symbols",
+                    "text": "add-symbol-file ${workspaceFolder}/bin/shell_elf 0x0", // Alamat muat shell
+                    "ignoreFailures": false 
                 }
             ],
             "preLaunchTask": "Launch QEMU",
@@ -28,8 +42,12 @@
                     "description": "Connect to QEMU remote debugger"
                 },
                 {
-                    "text": "symbol-file kernel",
+                    "text": "symbol-file ${workspaceFolder}/bin/kernel",
                     "description": "Get kernel symbols"
+                },
+                {
+                    "text": "add-symbol-file ${workspaceFolder}/bin/shell_elf 0x0",
+                    "description": "Get shell symbols"
                 },
                 {
                     "text": "set output-radix 16",
