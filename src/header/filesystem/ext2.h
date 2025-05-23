@@ -394,4 +394,58 @@ void allocate_node_blocks(void *ptr, struct EXT2Inode *node, uint32_t prefered_b
  */
 void sync_node(struct EXT2Inode *node, uint32_t inode);
 
+/**
+ * @brief Load an inode from the disk into the provided inode structure.
+ * 
+ * @param inode The inode number to load (1-based index).
+ * @param inode_struct Pointer to the EXT2Inode structure where the inode data will be loaded.
+ * @return true if the inode was successfully loaded, false otherwise.
+ */
+bool load_inode(uint32_t inode, struct EXT2Inode *inode_struct);
+
+/**
+ * @brief Searches for a directory entry (file or subdirectory) within a given directory inode.
+ * 
+ * This function iterates through the directory entries of the directory represented by `dir_inode`
+ * to find an entry whose name matches the provided `name` and `name_len`.
+ * 
+ * @param dir_inode Pointer to the inode structure of the directory to search within.
+ * @param name The name of the directory entry to find.
+ * @param name_len The length of the `name`.
+ * @return true if an entry with the specified name is found in the directory, false otherwise.
+ */
+bool find_entry_in_directory(struct EXT2Inode *dir_inode, const char *name, uint8_t name_len);
+
+/**
+ * @brief Initializes a new EXT2 inode structure.
+ *
+ * This function sets up the fields of a given EXT2Inode structure. It typically
+ * involves associating the new inode with its parent directory and assigning it
+ * a unique inode number. Information from the EXT2DriverRequest might be used
+ * to determine specific attributes or metadata for the new inode.
+ *
+ * @param inode Pointer to the EXT2Inode structure to be initialized.
+ * @param request Pointer to an EXT2DriverRequest structure, which may contain
+ *                contextual information for inode initialization (e.g., file type,
+ *                permissions).
+ * @param parent_inode The inode number of the parent directory where this new
+ *                     inode will reside.
+ * @param new_inode The inode number to be assigned to this new inode.
+ */
+void initialize_inode(struct EXT2Inode *inode, struct EXT2DriverRequest *request, uint32_t parent_inode, uint32_t new_inode);
+
+/**
+ * @brief Adds a new directory entry to a specified directory inode.
+ *
+ * This function creates a new entry (representing a file or subdirectory) within the
+ * given directory inode. It links the provided name to the new inode number.
+ *
+ * @param dir_inode Pointer to the inode structure of the directory where the new entry will be added.
+ * @param new_inode The inode number of the new file or directory being added.
+ * @param name The name of the new file or directory.
+ * @param name_len The length of the name.
+ * @param is_directory A boolean flag indicating whether the new entry is a directory (true) or a regular file (false).
+ * @return True if the entry was successfully added, false otherwise (e.g., if the directory is full or an error occurs).
+ */
+bool add_entry_to_directory(struct EXT2Inode *dir_inode, uint32_t new_inode, const char *name, uint8_t name_len, bool is_directory);
 #endif
