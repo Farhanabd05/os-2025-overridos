@@ -27,7 +27,7 @@
 
  // Block buffer data type - @param buf Byte buffer with size of BLOCK_SIZE
 struct BlockBuffer {
-    uint8_t buf[BLOCK_SIZE];
+    uint8_t buf[BLOCK_SIZE * 16];
 } ; // __attribute__((packed)); If want to ignore offset in memory use this : __attribute__((packed))
  
  /**

@@ -1,88 +1,105 @@
-# Compiler & linker
-ASM           = nasm
-LIN           = ld
-CC            = gcc
+# Project name and directories
+PROJECT_NAME  = OS2025
+SRC_DIR       = src
+BUILD_DIR     = bin
+INCLUDE_DIR   = src
+DISK_NAME     = storage
 
-# Directory
-SOURCE_FOLDER = src
-OUTPUT_FOLDER = bin
-ISO_NAME      = OS2025
+# Tools
+CC      = gcc
+ASM     = nasm
+LINKER  = ld
+GENISO  = genisoimage
+
+# Source files - automatically find all .c and .s files
+C_SOURCES := $(shell find $(SRC_DIR) \( -path "$(SRC_DIR)/external" -o -path "$(SRC_DIR)/user" \) -prune -o -name "*.c" -print)
+ASM_SOURCES := $(shell find $(SRC_DIR) \( -path "$(SRC_DIR)/external" -o -path "$(SRC_DIR)/user" \) -prune -o -name "*.s" -print)
+
+# Object files
+C_OBJECTS   := $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(C_SOURCES))
+ASM_OBJECTS := $(patsubst $(SRC_DIR)/%.s,$(BUILD_DIR)/%.o,$(ASM_SOURCES))
+ALL_OBJECTS := $(C_OBJECTS) $(ASM_OBJECTS)
 
 # Flags
-WARNING_CFLAG = -Wall -Wextra -Werror
-DEBUG_CFLAG   = -fshort-wchar -g
-STRIP_CFLAG   = -nostdlib -fno-stack-protector -nostartfiles -nodefaultlibs -ffreestanding
-CFLAGS        = $(DEBUG_CFLAG) $(WARNING_CFLAG) $(STRIP_CFLAG) -m32 -c -I$(SOURCE_FOLDER)
-AFLAGS        = -f elf32 -g -F dwarf
-LFLAGS        = -T $(SOURCE_FOLDER)/linker.ld -melf_i386
+WARNING_CFLAGS = -Wall -Wextra -Werror
+DEBUG_CFLAGS   = -fshort-wchar -g
+STRIP_CFLAGS   = -nostdlib -fno-stack-protector -nostartfiles -nodefaultlibs -ffreestanding
+CFLAGS         = $(DEBUG_CFLAGS) $(WARNING_CFLAGS) $(STRIP_CFLAGS) -m32 -c -I$(INCLUDE_DIR)
+ASMFLAGS       = -f elf32 -g -F dwarf
+LDFLAGS        = -T $(SRC_DIR)/linker.ld -melf_i386
+ISOFLAGS       = -R -b boot/grub/grub1 -no-emul-boot -boot-load-size 4 -A os -input-charset utf8 -quiet -boot-info-table
 
-################################### Sources ###################################
-C_SRCS := $(filter-out $(SOURCE_FOLDER)/external-inserter.c, $(shell find $(SOURCE_FOLDER) -name '*.c'))
-ASM_SRCS := $(shell find $(SOURCE_FOLDER) -name '*.s')
+# Targets
+.PHONY: all clean build iso run
 
-C_OBJS := $(patsubst $(SOURCE_FOLDER)/%.c, $(OUTPUT_FOLDER)/%.o, $(C_SRCS))
-ASM_OBJS := $(patsubst $(SOURCE_FOLDER)/%.s, $(OUTPUT_FOLDER)/%.o, $(ASM_SRCS))
-OBJS := $(C_OBJS) $(ASM_OBJS)
-###############################################################################
+all: clean disk insert-shell run 
 
-# Variables
-DISK_NAME      = storage
-
-run: 
-	@qemu-system-i386 -s -S -drive file=$(OUTPUT_FOLDER)/$(DISK_NAME).bin,format=raw,if=ide,index=0,media=disk -cdrom $(OUTPUT_FOLDER)/$(ISO_NAME).iso
-all: build run
-build: iso
-clean:
-	rm -rf *.o *.iso $(OUTPUT_FOLDER)/kernel
-
-kernel: $(OBJS)
-	@echo Linking object files and generating elf32...
-	@$(LIN) $(LFLAGS) $(OBJS) -o $(OUTPUT_FOLDER)/kernel
-	@find $(OUTPUT_FOLDER) -name '*.o' -delete
-# Compile assembly sources
-$(OUTPUT_FOLDER)/%.o: $(SOURCE_FOLDER)/%.s
+# Create directories for object files
+$(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
 	@mkdir -p $(dir $@)
-	@$(ASM) $(AFLAGS) $< -o $@
-# Compile C sources
-$(OUTPUT_FOLDER)/%.o: $(SOURCE_FOLDER)/%.c
-	@mkdir -p $(dir $@)
-	@$(CC) $(CFLAGS) $< -o $@
+	$(CC) $(CFLAGS) $< -o $@
 
+$(BUILD_DIR)/%.o: $(SRC_DIR)/%.s
+	@mkdir -p $(dir $@)
+	$(ASM) $(ASMFLAGS) $< -o $@
+
+# Link everything together
+$(BUILD_DIR)/kernel: $(ALL_OBJECTS)
+	@echo "Linking object files to generate elf32..."
+	$(LINKER) $(LDFLAGS) $(ALL_OBJECTS) -o $@
+
+# Build kernel
+kernel: $(BUILD_DIR)/kernel
+
+# Create ISO image
 iso: kernel
-	@echo Creating iso image...
-	@mkdir -p $(OUTPUT_FOLDER)/iso/boot/grub
-	@cp $(OUTPUT_FOLDER)/kernel     $(OUTPUT_FOLDER)/iso/boot/
-	@cp other/grub1                 $(OUTPUT_FOLDER)/iso/boot/grub/
-	@cp $(SOURCE_FOLDER)/menu.lst   $(OUTPUT_FOLDER)/iso/boot/grub/
-	@genisoimage -R -b boot/grub/grub1 -no-emul-boot -boot-load-size 4 -A os -input-charset utf8 -quiet -boot-info-table -o $(OUTPUT_FOLDER)/OS2025.iso $(OUTPUT_FOLDER)/iso
-	@rm -r $(OUTPUT_FOLDER)/iso/
-	@echo Build successful!
+	@mkdir -p $(BUILD_DIR)/iso/boot/grub
+	@cp $(BUILD_DIR)/kernel $(BUILD_DIR)/iso/boot/
+	@cp other/grub1 $(BUILD_DIR)/iso/boot/grub/
+	@cp $(SRC_DIR)/menu.lst $(BUILD_DIR)/iso/boot/grub/
+	@cd $(BUILD_DIR) && $(GENISO) $(ISOFLAGS) -o $(PROJECT_NAME).iso iso
+	@echo "ISO created: $(BUILD_DIR)/$(PROJECT_NAME).iso"
+	@rm -r $(BUILD_DIR)/iso/
+
+# Build everything
+build: clean disk insert-shell iso
+
+# Run in QEMU
+run: build
+	@echo "Starting QEMU..."
+	@qemu-system-i386 -s -S -drive file=bin/storage.bin,format=raw,if=ide,index=0,media=disk -cdrom $(BUILD_DIR)/$(PROJECT_NAME).iso
+
+# Clean build files
+clean:
+	@echo "Cleaning build files..."
+	@rm -rf $(BUILD_DIR)/*
+
+# Create disk image
 
 disk:
-	@qemu-img create -f raw $(OUTPUT_FOLDER)/$(DISK_NAME).bin 4M
+	@qemu-img create -f raw $(BUILD_DIR)/$(DISK_NAME).bin 4M
 
 inserter:
-	@$(CC) -Wno-builtin-declaration-mismatch -g -I$(SOURCE_FOLDER) \
-	    $(SOURCE_FOLDER)/stdlib/string.c \
-	    $(SOURCE_FOLDER)/ext2.c \
-	    $(SOURCE_FOLDER)/ext2_inode.c \
-	    $(SOURCE_FOLDER)/ext2_directory.c \
-	    $(SOURCE_FOLDER)/external-inserter.c \
-	    -o $(OUTPUT_FOLDER)/inserter
+	@$(CC) -I$(INCLUDE_DIR) -Wno-builtin-declaration-mismatch -g -I$(SRC_DIR) \
+			$(SRC_DIR)/stdlib/string.c \
+			$(SRC_DIR)/ext2.c \
+			$(SRC_DIR)/external/external-inserter.c \
+			-o $(BUILD_DIR)/inserter
 
 user-shell:
-	@$(ASM) $(AFLAGS) $(SOURCE_FOLDER)/crt0.s -o crt0.o
-	@$(CC)  $(CFLAGS) -fno-pie $(SOURCE_FOLDER)/user-shell.c -o user-shell.o
-	@$(CC)  $(CFLAGS) -fno-pie $(SOURCE_FOLDER)/stdlib/string.c -o string.o
-	@$(LIN) -T $(SOURCE_FOLDER)/user-linker.ld -melf_i386 --oformat=binary \
-		crt0.o user-shell.o string.o -o $(OUTPUT_FOLDER)/shell
+	@$(ASM) $(ASMFLAGS) $(SRC_DIR)/user/crt0.s -o crt0.o
+	@$(CC)  $(CFLAGS) -fno-pie $(SRC_DIR)/user/user-shell.c -o user-shell.o
+	@$(CC)  $(CFLAGS) -fno-pie $(SRC_DIR)/stdlib/string.c -o string.o
+	@$(LINKER) -T $(SRC_DIR)/user/user-linker.ld -melf_i386 --oformat=binary \
+			crt0.o user-shell.o string.o -o $(BUILD_DIR)/shell
 	@echo Linking object shell object files and generate flat binary...
-	@$(LIN) -T $(SOURCE_FOLDER)/user-linker.ld -melf_i386 --oformat=elf32-i386 \
-		crt0.o user-shell.o string.o -o $(OUTPUT_FOLDER)/shell_elf
+	@$(LINKER) -T $(SRC_DIR)/user/user-linker.ld -melf_i386 --oformat=elf32-i386 \
+			crt0.o user-shell.o string.o -o $(BUILD_DIR)/shell_elf
 	@echo Linking object shell object files and generate ELF32 for debugging...
-	@size --target=binary $(OUTPUT_FOLDER)/shell
+	@size --target=binary $(BUILD_DIR)/shell
 	@rm -f *.o
 
+
 insert-shell: inserter user-shell
-	@echo Inserting shell into root directory...
-	@cd $(OUTPUT_FOLDER); ./inserter shell 2 $(DISK_NAME).bin
+	@echo Inserting shell into root directory... 
+	@cd $(BUILD_DIR); ./inserter shell 1 $(DISK_NAME).bin

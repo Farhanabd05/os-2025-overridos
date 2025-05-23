@@ -7,6 +7,13 @@
 
 static uint16_t* _framebuffer_memory = (uint16_t*) FRAMEBUFFER_MEMORY_OFFSET;
 
+static struct FramebufferState framebuffer_state = {
+        .row = 0, 
+        .col = 0, 
+        .fg = 0xF, 
+        .bg = 0
+    };
+
 int round_down_div(int x, int y)  {
     return (x >= 0 ? x / y : (x - (y - 1)) / y);
 }
@@ -61,5 +68,69 @@ void print_number(uint32_t num, int row, int col, uint8_t fg, uint8_t bg) {
     
     for (int j = 0; j < i; j++) {
         framebuffer_write(row, col + j, buffer[i - j - 1], fg, bg);
+    }
+}
+
+void framebuffer_scrollup(){
+
+    int row = 0;
+    
+    for(row = 0; row < HEIGHT-1; row++){
+        uint16_t* upper_row = (uint16_t*)(FRAMEBUFFER_MEMORY_OFFSET) + (row * WIDTH);
+        uint16_t* lower_row = (uint16_t*)(FRAMEBUFFER_MEMORY_OFFSET) + ((row + 1) * WIDTH);
+
+        memcpy(upper_row, lower_row, WIDTH * sizeof(uint16_t));
+    }
+
+    uint16_t* last_row = (uint16_t*)(FRAMEBUFFER_MEMORY_OFFSET) + (HEIGHT-1 * WIDTH);
+    memset(last_row, 0, WIDTH * sizeof(uint16_t)); // Clear last row
+
+}
+
+void framebuffer_newline()
+{
+        if (framebuffer_state.row >= 20) {
+                framebuffer_scrollup();
+                framebuffer_state.row--;
+        }
+
+        framebuffer_state.row++;
+        framebuffer_state.col = 0;
+
+        // Handling Framebuffer limit
+        if (framebuffer_state.row >= HEIGHT)
+        {
+                framebuffer_state.row = 0;
+        }
+
+        framebuffer_set_cursor(framebuffer_state.row, framebuffer_state.col);
+}
+
+void framebuffer_put(char c, uint8_t fg_color){
+
+
+    if (c == '\n')
+    {
+        framebuffer_newline();
+        return;
+    }
+
+    framebuffer_write(framebuffer_state.row, framebuffer_state.col, c, fg_color, framebuffer_state.bg);
+    framebuffer_state.col++;
+
+
+    if (framebuffer_state.col >= WIDTH)
+    {
+        framebuffer_newline();
+    }
+    else
+    {
+        framebuffer_set_cursor(framebuffer_state.row, framebuffer_state.col);
+    }
+}
+
+void puts(char* c, int len,  uint8_t fg_color) {
+    for(int i = 0; i < len; i++) {
+        framebuffer_put(c[i], fg_color);
     }
 }

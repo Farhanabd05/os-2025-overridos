@@ -169,4 +169,6 @@ struct TSSEntry {
 void main_interrupt_handler(struct InterruptFrame frame);
 
 void set_tss_kernel_current_stack(void);
+
+void syscall(struct InterruptFrame frame);
 #endif

@@ -1,21 +1,22 @@
-global loader       ; the entry symbol for ELF
-global load_gdt     ; load GDT table
+global loader                        ; the entry symbol for ELF
+global load_gdt                      ; load GDT table
+global set_tss_register              ; set tss register to GDT entry
 global kernel_execute_user_program ; execute initial user program from kernel
-global set_tss_register ; set tss register
-extern kernel_setup ; kernel
+extern kernel_setup                  ; kernel C entrypoint
 extern _paging_kernel_page_directory ; kernel page directory
 
 KERNEL_VIRTUAL_BASE equ 0xC0000000    ; kernel virtual memory
-KERNEL_STACK_SIZE equ 2097152           ; size of stack in bytes
-MAGIC_NUMBER      equ 0x1BADB002     ; define the magic number constant
-FLAGS             equ 0x0            ; multiboot flags
-CHECKSUM          equ -MAGIC_NUMBER  ; calculate the checksum
-                                     ; (magic number + checksum + flags should equal 0)
+KERNEL_STACK_SIZE   equ 2097152       ; size of stack in bytes
+MAGIC_NUMBER        equ 0x1BADB002    ; define the magic number constant
+FLAGS               equ 0x0           ; multiboot flags
+CHECKSUM            equ -MAGIC_NUMBER ; calculate the checksum (magic number + checksum + flags == 0)
+
 
 section .bss
-align 4                              ; align at 4 bytes
-kernel_stack:                        ; label points to beginning of memory
-    resb KERNEL_STACK_SIZE           ; reserve stack for the kernel
+align 4                    ; align at 4 bytes
+kernel_stack:              ; label points to beginning of memory
+    resb KERNEL_STACK_SIZE ; reserve stack for the kernel
+
 
 section .multiboot  ; GRUB multiboot header
 align 4             ; the code must be 4 byte aligned
@@ -52,7 +53,7 @@ loader_virtual:
     mov esp, kernel_stack + KERNEL_STACK_SIZE ; Setup stack register to proper location
     call kernel_setup
 .loop:
-    jmp .loop                                  ; loop forever
+    jmp .loop                                 ; loop forever
 
 
 section .text
@@ -69,20 +70,15 @@ load_gdt:
     mov  cr0, eax
 
     ; Far jump to update cs register
-    ; Warning: Invalid GDT will raise exception in following instruction below
+    ; Warning: Invalid GDT will raise exception in any instruction below
     jmp 0x8:flush_cs
 flush_cs:
-    mov ax, 10h ; Update all segment register
+    ; Update all segment register
+    mov ax, 10h
     mov ss, ax
     mov ds, ax
     mov es, ax
     ret
-
-set_tss_register:
-    mov ax, 0x28 | 0 ; GDT TSS Selector, ring 0
-    ltr ax
-    ret
-
 kernel_execute_user_program:
     mov  eax, 0x20 | 0x3
     mov  ds, ax
@@ -105,3 +101,9 @@ kernel_execute_user_program:
     push eax ; eip register to jump back
 
     iret
+
+
+set_tss_register:
+    mov ax, 0x28 | 0 ; GDT TSS Selector, ring 0
+    ltr ax
+    ret
