@@ -3,6 +3,22 @@
 
 #define BLOCK_COUNT 16
 
+#define READ 0 
+#define READ_DIR 1 
+#define WRITE 2 
+#define DELETE 3
+#define GET 4
+#define PUT 5 
+#define PUTS 6 
+#define KEYBOARD 7
+#define CLEAR 8
+
+#define MAX_COMMAND_SIZE 1024
+
+// struct FAT32DirectoryTable current_dir;
+char command[MAX_COMMAND_SIZE];
+int command_size = 0;
+
 void syscall(uint32_t eax, uint32_t ebx, uint32_t ecx, uint32_t edx) {
     __asm__ volatile("mov %0, %%ebx" : /* <Empty> */ : "r"(ebx));
     __asm__ volatile("mov %0, %%ecx" : /* <Empty> */ : "r"(ecx));
@@ -13,25 +29,50 @@ void syscall(uint32_t eax, uint32_t ebx, uint32_t ecx, uint32_t edx) {
     __asm__ volatile("int $0x30");
 }
 
+void get_command() {
+    command_size = 0;
+    while(true) {
+        char c;
+        syscall(GET, (uint32_t) &c, 0, 0);
+        if (c) {
+            syscall(PUTS, (uint32_t) c, 1, 0xF);
+            if (c == '\n' || command_size + 1 >= MAX_COMMAND_SIZE){
+                break;
+            }
+            command[command_size++] = c;
+        }
+    }
+    command[command_size] = '\0';
+}
+
+void run_command() {
+    if (strncmp(command, "clear", 5) == 0) {
+        syscall(CLEAR, 0, 0, 0);
+    } else {
+        syscall(PUTS, (uint32_t) "Command not found\n", 19, 0xF);
+    }
+}
+
 int main(void) {
-    struct BlockBuffer      bl[2]   = {0};
+    struct BlockBuffer bl[2] = {0};
     struct EXT2DriverRequest request = {
-        .buf                   = &bl,
-        .name                  = "shell",
-        .parent_inode          = 1,
-        .buffer_size           = BLOCK_SIZE * BLOCK_COUNT,
+        .buf = &bl,
+        .name = "shell",
+        .parent_inode = 1,
+        .buffer_size = BLOCK_SIZE * BLOCK_COUNT,
         .name_len = 5
     };
     int32_t retcode;
-    syscall(0, (uint32_t) &request, (uint32_t) &retcode, 0);
-    if (retcode == 0)
-        syscall(6, (uint32_t) "owo\n", 4, 0xF);
+    syscall(READ, (uint32_t) &request, (uint32_t) &retcode, 0);
 
-    // char buf;
-    syscall(7, 0, 0, 0);
+    if (retcode == 0)
+        syscall(PUTS, (uint32_t) "owo\n", 4, 0xF);
+
+    syscall(KEYBOARD, 0, 0, 0);
+
     while (true) {
-        // syscall(4, (uint32_t) &buf, 0, 0);
-        // syscall(5, (uint32_t) &buf, 0xF, 0);
+        get_command();
+        run_command();
     }
 
     return 0;

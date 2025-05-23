@@ -113,7 +113,19 @@ void framebuffer_put(char c, uint8_t fg_color){
     {
         framebuffer_newline();
         return;
+    } else if (c == '\b') {
+        if (framebuffer_state.col > 0) {
+            framebuffer_state.col--;
+        } else if (framebuffer_state.row > 0) {
+            framebuffer_state.row--;
+            framebuffer_state.col = WIDTH - 1;
     }
+
+    // Hapus karakter dengan menulis spasi
+    framebuffer_write(framebuffer_state.row, framebuffer_state.col, ' ', fg_color, framebuffer_state.bg);
+    framebuffer_set_cursor(framebuffer_state.row, framebuffer_state.col);
+    return;
+}
 
     framebuffer_write(framebuffer_state.row, framebuffer_state.col, c, fg_color, framebuffer_state.bg);
     framebuffer_state.col++;
