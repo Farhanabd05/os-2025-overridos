@@ -41,6 +41,10 @@ void framebuffer_clear(void) {
             framebuffer_write(i, j, 0x00, cyan, black);
         }
     }
+    framebuffer_state.row = 0;
+    framebuffer_state.col = 0;
+
+    framebuffer_set_cursor(0, 0);
 }
 
 void print_string(const char* str, int row, int col, uint8_t fg, uint8_t bg) {

@@ -35,11 +35,17 @@ void get_command() {
         char c;
         syscall(GET, (uint32_t) &c, 0, 0);
         if (c) {
-            syscall(PUTS, (uint32_t) c, 1, 0xF);
             if (c == '\n' || command_size + 1 >= MAX_COMMAND_SIZE){
+                syscall(PUTS, (uint32_t) "\n", 1, 0xF);
                 break;
             }
-            command[command_size++] = c;
+            if (c == '\b' && command_size > 0) {
+                syscall(PUTS, (uint32_t) "\b", 1, 0xF);
+                command_size--;
+            } else {
+                syscall(PUTS, (uint32_t) &c, 1, 0xF);
+                command[command_size++] = c;
+            }
         }
     }
     command[command_size] = '\0';
@@ -49,7 +55,7 @@ void run_command() {
     if (strncmp(command, "clear", 5) == 0) {
         syscall(CLEAR, 0, 0, 0);
     } else {
-        syscall(PUTS, (uint32_t) "Command not found\n", 19, 0xF);
+        syscall(PUTS, (uint32_t) "Command not found\n", 18, 0xF);
     }
 }
 
@@ -65,12 +71,11 @@ int main(void) {
     int32_t retcode;
     syscall(READ, (uint32_t) &request, (uint32_t) &retcode, 0);
 
-    if (retcode == 0)
-        syscall(PUTS, (uint32_t) "owo\n", 4, 0xF);
-
     syscall(KEYBOARD, 0, 0, 0);
 
     while (true) {
+        syscall(PUTS, (uint32_t) "owo@OS", 6, 0xF);
+        syscall(PUTS, (uint32_t) ": ", 2, 0xF);
         get_command();
         run_command();
     }
