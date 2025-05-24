@@ -448,4 +448,9 @@ void initialize_inode(struct EXT2Inode *inode, struct EXT2DriverRequest *request
  * @return True if the entry was successfully added, false otherwise (e.g., if the directory is full or an error occurs).
  */
 bool add_entry_to_directory(struct EXT2Inode *dir_inode, uint32_t new_inode, const char *name, uint8_t name_len, bool is_directory);
+
+bool find_entry_in_dir(uint32_t dir_inode, const char *name, uint32_t name_len, 
+                      uint32_t *out_inode, uint32_t *out_file_type);
+
+bool get_inode(uint32_t inode, struct EXT2Inode *out_node, struct BlockBuffer *buffer);
 #endif
