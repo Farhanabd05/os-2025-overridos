@@ -1,3 +1,4 @@
+// #include <cstdint>
 #include <stdint.h>
 #include "../header/filesystem/ext2.h"
 #include "../header/stdlib/string.h"    // untuk strlen()
@@ -17,8 +18,8 @@
 
 #define MAX_COMMAND_SIZE 1024
 
-static char path[1024];
-static int path_size = 0;
+static char path[1024] = "OverridOS@/:";
+static int path_size = 12; // strlen("OverridOS@/:")
 static uint32_t current_dir_inode = 1;
 static char command[MAX_COMMAND_SIZE];
 static int command_size = 0;
@@ -57,42 +58,120 @@ void get_command() {
 }
 
 void change_directory() {
-    size_t name_len = command_size - 3;    // panjang nama argumen setelah "cd "
-    char *name = command + 3;              // ptr ke argumen
+    size_t name_len = command_size - 3;
+    char *name = command + 3;
 
-    // → nanti kita isi kode untuk naik ke parent
-    if (name_len == 2 && name[0]=='.' && name[1]=='.') {
-        uint32_t parent = ext2_get_parent_inode(current_dir_inode);
-        if (parent == current_dir_inode) {
-            syscall(PUTS, (uint32_t)"Already at root\n", 16, 0xC);
-        } else {
-            current_dir_inode = parent;
-            syscall(PUTS, (uint32_t)"Changed to parent directory\n", 28, 0xF);
-        }
-        return;  // <- **penting**: hindari jatuh ke kode READ_DIR berikutnya
-    } else {
-        // → masuk ke logika default yang sudah ada
-        struct BlockBuffer bl[2] = {0};
-         struct EXT2DriverRequest req = {
-            .buf = &bl,
+    // Hilangkan spasi di depan argumen jika ada
+    while (name_len > 0 && (*name == ' ')) {
+        name++;
+        name_len--;
+    }
+
+    struct BlockBuffer bl[BLOCK_COUNT] = {0};
+    struct EXT2DriverRequest req = {
+        .buf = bl,
+        .parent_inode = current_dir_inode,
+        .buffer_size = BLOCK_SIZE * BLOCK_COUNT,
+        .name_len = name_len,
+        .name = name
+    };
+    int8_t result;
+
+    if(name_len == 1 && name[0] == '.') {
+        return;
+    }
+
+    // Jika cd ..
+    if (name_len == 2 && name[0] == '.' && name[1] == '.') {
+        struct EXT2DriverRequest dir_req = {
+            .buf = bl,
             .parent_inode = current_dir_inode,
             .buffer_size = BLOCK_SIZE * BLOCK_COUNT,
-            .name_len = name_len,  // "cd " = 3 chars
-            .name = name            // Skip "cd "
+            .name_len = 1,
+            .name = "."
         };
-    
-        int8_t result;
-        syscall(READ_DIR, (uint32_t) &req, (uint32_t) &result, 0);
-    
-        if (result == 0) {
-            struct EXT2Inode *inode = (struct EXT2Inode *) (req.buf);
-            struct EXT2DirectoryEntry *entry = (struct EXT2DirectoryEntry *) inode->i_block[0];
-            current_dir_inode = entry->inode;
-            memcpy(path + path_size, get_entry_name(entry), entry->name_len);
-        } else {
-            syscall(PUTS, (uint32_t) "Directory not found\n", 20, 0xC);
+        int32_t dir_result;
+        syscall(READ_DIR, (uint32_t)&dir_req, (uint32_t)&dir_result, 0);
+        if (dir_result != 0) {
+            syscall(PUTS, (uint32_t)"[cd] Failed to read directory\n", 30, 0xC);
+            return;
         }
+        uint8_t *dir_buf = bl[0].buf;
+        struct EXT2DirectoryEntry *parent_entry = NULL;
+        uint32_t offset = 0;
+        while (offset < BLOCK_SIZE * BLOCK_COUNT) {
+            struct EXT2DirectoryEntry *entry = get_directory_entry(dir_buf, offset);
+            if (entry->rec_len == 0) break;
+            if (entry->name_len == 2 && entry->inode != 0) {
+                char *ename = get_entry_name(entry);
+                if (ename[0] == '.' && ename[1] == '.') {
+                    parent_entry = entry;
+                    break;
+                }
+            }
+            offset += entry->rec_len;
+        }
+        if (!parent_entry || parent_entry->inode == 0 || parent_entry->inode == current_dir_inode) {
+            syscall(PUTS, (uint32_t)"Already at root\n", 16, 0xC);
+            return;
+        }
+        
+        current_dir_inode = parent_entry->inode;
+        
+        // Reset ke root jika kembali ke root inode
+        if (current_dir_inode == 1) {
+            path_size = 12; // "OverridOS@/:"
+            path[11] = ':';
+            path[12] = '\0';
+        } else {
+            // Jika tidak di root, hapus segmen direktori terakhir
+            if (path_size > 12) { // minimal "OverridOS@/:"
+                // Hapus trailing ':'
+                if (path[path_size - 1] == ':') path_size--;
+                
+                // Hapus trailing '/' jika ada
+                if (path[path_size - 1] == '/') path_size--;
+                
+                // Mundur sampai menemukan '/' (nama direktori sebelumnya)
+                while (path_size > 11 && path[path_size - 1] != '/') {
+                    path_size--;
+                }
+                
+                // Tambahkan ':' di akhir
+                path[path_size++] = ':';
+                path[path_size] = '\0';
+            }
+        }
+        
+        return;
     }
+
+    // Untuk cd ke direktori lain
+    syscall(READ_DIR, (uint32_t)&req, (uint32_t)&result, 0);
+    uint8_t *dir_buf = bl[0].buf;
+    struct EXT2DirectoryEntry *entry = get_directory_entry(dir_buf, 0);
+
+    if (!entry || entry->inode == 0 || result != 0) {
+    syscall(PUTS, (uint32_t)"Directory not found\n", 20, 0xC);
+    return;
+    }
+
+    current_dir_inode = entry->inode;
+
+    // Update path dengan nama dari input (bukan dari entry)
+    // Hapus trailing ':'
+    if (path[path_size - 1] == ':') path_size--;
+
+    // Tambahkan '/' jika belum ada
+    if (path[path_size - 1] != '/') path[path_size++] = '/';
+
+    // Gunakan nama dari input, bukan dari entry
+    memcpy(path + path_size, name, name_len);
+    path_size += name_len;
+
+    // Tambahkan ':' di akhir
+    path[path_size++] = ':';
+    path[path_size] = '\0';
 }
 
 static void do_mkdir(const char *dirname) {
@@ -115,9 +194,9 @@ static void do_mkdir(const char *dirname) {
 
     // Tampilkan hasilnya
     if (retcode == 0) {
-        syscall(PUTS, (uint32_t)"[mkdir] OK\n", 10, 0xF);
+        // syscall(PUTS, (uint32_t)"[mkdir] OK\n", 10, 0xF);
     } else {
-        syscall(PUTS, (uint32_t)"[mkdir] ERR\n", 11, 0xF);
+        syscall(PUTS, (uint32_t)"[mkdir] ERR\n", 12, red);
     }
 }
 
@@ -126,12 +205,12 @@ static void do_cp(const char *src, const char *dst) {
     // nanti kita isi logika copy-nya
     void *src_buf = (void*)src;
     if (src_buf == NULL) {
-        syscall(PUTS, (uint32_t)"[cp] src_buf NULL\n", 18, 0xF);
+        syscall(PUTS, (uint32_t)"[cp] src_buf NULL\n", 19, red);
         return;
     }
     void *dst_buf = (void*)dst;
     if (dst_buf == NULL) {
-        syscall(PUTS, (uint32_t)"[cp] dst_buf NULL\n", 18, 0xF);
+        syscall(PUTS, (uint32_t)"[cp] dst_buf NULL\n", 19, red);
         return;
     }
         // 1) siapkan buffer untuk baca (BLOCK_COUNT sudah didefinisikan)
@@ -153,12 +232,9 @@ static void do_cp(const char *src, const char *dst) {
 
     // 4) laporkan hasilnya
     if (rret != 0) {
-        syscall(PUTS, (uint32_t)"[cp] READ ERR\n", 14, 0xF);
+        syscall(PUTS, (uint32_t)"[cp] READ ERR\n", 14, red);
         return;
     }
-    syscall(PUTS, (uint32_t)"[cp] READ OK\n", 13, 0xF);
-    // READ succeeded
-    syscall(PUTS, (uint32_t)"[cp] READ OK\n", 13, 0xF);
 
     // 5) siapkan request WRITE untuk file dst
     struct EXT2DriverRequest wreq = {
@@ -174,10 +250,9 @@ static void do_cp(const char *src, const char *dst) {
 
     // 6) laporkan hasil WRITE
     if (wret != 0) {
-        syscall(PUTS, (uint32_t)"[cp] WRITE ERR\n", 14, 0xF);
+        syscall(PUTS, (uint32_t)"[cp] WRITE ERR\n", 15, red);
         return;
     }
-    syscall(PUTS, (uint32_t)"[cp] WRITE OK\n", 14, 0xF);
 
 }
 
@@ -200,10 +275,8 @@ static void do_rm(const char *name) {
     syscall(DELETE, (uint32_t)&req, (uint32_t)&retcode, 0);
 
     // Tampilkan hasilnya
-    if (retcode == 0) {
-        syscall(PUTS, (uint32_t)"[rm] OK\n", 8, 0xF);
-    } else {
-        syscall(PUTS, (uint32_t)"[rm] ERR\n", 9, 0xF);
+    if (retcode != 0) {
+        syscall(PUTS, (uint32_t)"[rm] ERR\n", 9, red);
     }
 }
 
@@ -211,12 +284,12 @@ static void do_mv(const char *src, const char *dst) {
     // nanti kita isi logika move-nya
     void *src_buf = (void*)src;
     if (src_buf == NULL) {
-        syscall(PUTS, (uint32_t)"[cp] src_buf NULL\n", 18, 0xF);
+        syscall(PUTS, (uint32_t)"[cp] src_buf NULL\n", 18, red);
         return;
     }
     void *dst_buf = (void*)dst;
     if (dst_buf == NULL) {
-        syscall(PUTS, (uint32_t)"[cp] dst_buf NULL\n", 18, 0xF);
+        syscall(PUTS, (uint32_t)"[cp] dst_buf NULL\n", 18, red);
         return;
     }
     do_cp(src, dst);
@@ -226,7 +299,7 @@ static void do_mv(const char *src, const char *dst) {
 static void do_find(const char *target) {
     void *target_buf = (void*)target;
     if (target_buf == NULL) {
-        syscall(PUTS, (uint32_t)"[find] target_buf NULL\n", 22, 0xF);
+        syscall(PUTS, (uint32_t)"[find] target_buf NULL\n", 22, red);
         return;
     }
     // 1) Baca semua entry di direktori current_dir_inode
@@ -241,7 +314,7 @@ static void do_find(const char *target) {
     int32_t rc = 0;
     syscall(READ_DIR, (uint32_t)&req, (uint32_t)&rc, 0);
     if (rc != 0) {
-        syscall(PUTS, (uint32_t)"[find] READ_DIR ERR\n", 21, 0xF);
+        syscall(PUTS, (uint32_t)"[find] READ_DIR ERR\n", 21, red);
         return;
     }
 
@@ -270,7 +343,7 @@ static void do_find(const char *target) {
         offset += e->rec_len;
     }
     if (!found) {
-        syscall(PUTS, (uint32_t)"[find] not found\n", 17, 0xF);
+        syscall(PUTS, (uint32_t)"[find] not found\n", 17, red);
     }
 }
 
@@ -292,7 +365,7 @@ void run_command() {
         syscall(READ_DIR, (uint32_t)&req, (uint32_t)&retcode, 0);
         if (retcode != 0) {
             // kalau gagal, hentikan dan laporkan
-            syscall(PUTS, (uint32_t)"[ls] READ_DIR ERR\n", 18, 0xF);
+            syscall(PUTS, (uint32_t)"[ls] READ_DIR ERR\n", 18, red);
             return;
         }
 
@@ -336,7 +409,7 @@ void run_command() {
 
         // 4) jika error, laporkan
         if (ret != 0) {
-            syscall(PUTS, (uint32_t)"[cat] READ ERR\n", 16, 0xF);
+            syscall(PUTS, (uint32_t)"[cat] READ ERR\n", 16, red);
             return;
         }
 
@@ -352,7 +425,7 @@ void run_command() {
         // parse argumen: cp SRC DST
         char *space = strrchr(command + 3, ' ');
         if (!space) {
-            syscall(PUTS, (uint32_t)"usage: cp SOURCE DEST\n", 21, 0xF);
+            syscall(PUTS, (uint32_t)"usage: cp SOURCE DEST\n", 21, red);
         } else {
             *space = '\0';
             const char *src = command + 3;
@@ -363,7 +436,7 @@ void run_command() {
         // parse argumen: rm FILE
         const char *name = command + 3;
         if (*name == '\0') {
-            syscall(PUTS, (uint32_t)"usage: rm FILE\n", 16, 0xF);
+            syscall(PUTS, (uint32_t)"usage: rm FILE\n", 16, red);
         } else {
             do_rm(name);
         }
@@ -390,8 +463,8 @@ void run_command() {
         }
         
         if (space_count != 2) {
-            syscall(PUTS, (uint32_t)"Error: mv requires exactly 2 arguments\n", 39, 0xF);
-            syscall(PUTS, (uint32_t)"usage: mv SOURCE DEST\n", 22, 0xF);
+            syscall(PUTS, (uint32_t)"Error: mv requires exactly 2 arguments\n", 39, red);
+            syscall(PUTS, (uint32_t)"usage: mv SOURCE DEST\n", 22, red);
             return;
         }
         
@@ -405,14 +478,14 @@ void run_command() {
     } else if (strncmp(command, "find ", 5) == 0) {
         const char *name = command + 5;
         if (*name == '\0') {
-            syscall(PUTS, (uint32_t)"usage: find NAME\n", 18, 0xF);
+            syscall(PUTS, (uint32_t)"usage: find NAME EMPTY\n", 18, red);
         } else {
             do_find(name);
         }
     } else if (strncmp(command, "cd", 2) == 0) {
         change_directory();
     } else { 
-        syscall(PUTS, (uint32_t) "Command not found\n", 18, 0xF);
+        syscall(PUTS, (uint32_t) "Command not found\n", 18, red);
     }
 }
 
@@ -451,8 +524,7 @@ int main(void) {
         // (abaikan wret==0 atau !=0 untuk testing awal)
     }
     while (true) {
-        syscall(PUTS, (uint32_t) "owo@OS", 6, 0xF);
-        syscall(PUTS, (uint32_t) ": ", 2, 0xF);
+        syscall(PUTS, (uint32_t) path, path_size, light_cyan);
         get_command();
         run_command();
     }
