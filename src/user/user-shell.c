@@ -80,6 +80,159 @@ static void do_mkdir(const char *dirname) {
     }
 }
 
+// stub untuk perintah cp
+static void do_cp(const char *src, const char *dst) {
+    // nanti kita isi logika copy-nya
+    void *src_buf = (void*)src;
+    if (src_buf == NULL) {
+        syscall(PUTS, (uint32_t)"[cp] src_buf NULL\n", 18, 0xF);
+        return;
+    }
+    void *dst_buf = (void*)dst;
+    if (dst_buf == NULL) {
+        syscall(PUTS, (uint32_t)"[cp] dst_buf NULL\n", 18, 0xF);
+        return;
+    }
+        // 1) siapkan buffer untuk baca (BLOCK_COUNT sudah didefinisikan)
+    struct BlockBuffer buf[BLOCK_COUNT] = {0};
+
+    // 2) siapkan request READ untuk file src
+    struct EXT2DriverRequest req = {
+        .buf           = buf,
+        .name          = (char*)src,
+        .name_len      = strlen(src),
+        .parent_inode  = current_dir_inode,
+        .buffer_size   = BLOCK_SIZE * BLOCK_COUNT,
+        .is_directory  = false
+    };
+
+    // 3) panggil syscall READ
+    int32_t rret = 0;
+    syscall(READ, (uint32_t)&req, (uint32_t)&rret, 0);
+
+    // 4) laporkan hasilnya
+    if (rret != 0) {
+        syscall(PUTS, (uint32_t)"[cp] READ ERR\n", 14, 0xF);
+        return;
+    }
+    syscall(PUTS, (uint32_t)"[cp] READ OK\n", 13, 0xF);
+    // READ succeeded
+    syscall(PUTS, (uint32_t)"[cp] READ OK\n", 13, 0xF);
+
+    // 5) siapkan request WRITE untuk file dst
+    struct EXT2DriverRequest wreq = {
+        .buf           = buf,
+        .name          = (char*)dst,
+        .name_len      = strlen(dst),
+        .parent_inode  = current_dir_inode,
+        .buffer_size   = BLOCK_SIZE * BLOCK_COUNT,
+        .is_directory  = false
+    };
+    int32_t wret = 0;
+    syscall(WRITE, (uint32_t)&wreq, (uint32_t)&wret, 0);
+
+    // 6) laporkan hasil WRITE
+    if (wret != 0) {
+        syscall(PUTS, (uint32_t)"[cp] WRITE ERR\n", 14, 0xF);
+        return;
+    }
+    syscall(PUTS, (uint32_t)"[cp] WRITE OK\n", 14, 0xF);
+
+}
+
+// stub untuk perintah rm
+static void do_rm(const char *name) {
+    uint8_t name_len = strlen(name);
+
+    // Siapkan request: buf = NULL (driver tahu ini delete)
+    struct EXT2DriverRequest req = {
+        .buf           = NULL,
+        .name          = (char*)name,
+        .name_len      = name_len,
+        .parent_inode  = current_dir_inode,
+        .buffer_size   = 0,
+        .is_directory  = false
+    };
+
+    int32_t retcode = 0;
+    // Panggil syscall DELETE
+    syscall(DELETE, (uint32_t)&req, (uint32_t)&retcode, 0);
+
+    // Tampilkan hasilnya
+    if (retcode == 0) {
+        syscall(PUTS, (uint32_t)"[rm] OK\n", 8, 0xF);
+    } else {
+        syscall(PUTS, (uint32_t)"[rm] ERR\n", 9, 0xF);
+    }
+}
+
+static void do_mv(const char *src, const char *dst) {
+    // nanti kita isi logika move-nya
+    void *src_buf = (void*)src;
+    if (src_buf == NULL) {
+        syscall(PUTS, (uint32_t)"[cp] src_buf NULL\n", 18, 0xF);
+        return;
+    }
+    void *dst_buf = (void*)dst;
+    if (dst_buf == NULL) {
+        syscall(PUTS, (uint32_t)"[cp] dst_buf NULL\n", 18, 0xF);
+        return;
+    }
+    do_cp(src, dst);
+    do_rm(src);
+}
+
+static void do_find(const char *target) {
+    void *target_buf = (void*)target;
+    if (target_buf == NULL) {
+        syscall(PUTS, (uint32_t)"[find] target_buf NULL\n", 22, 0xF);
+        return;
+    }
+    // 1) Baca semua entry di direktori current_dir_inode
+    struct BlockBuffer bls[BLOCK_COUNT] = {0};
+    struct EXT2DriverRequest req = {
+        .buf          = bls,
+        .name         = ".",
+        .name_len     = 1,
+        .parent_inode = current_dir_inode,
+        .buffer_size  = BLOCK_SIZE * BLOCK_COUNT
+    };
+    int32_t rc = 0;
+    syscall(READ_DIR, (uint32_t)&req, (uint32_t)&rc, 0);
+    if (rc != 0) {
+        syscall(PUTS, (uint32_t)"[find] READ_DIR ERR\n", 21, 0xF);
+        return;
+    }
+
+    // 2) Iterasi directory entries
+    uint8_t *dir_buf = bls[0].buf;
+    uint32_t buf_size = BLOCK_SIZE * BLOCK_COUNT;
+    uint32_t offset   = get_dir_first_child_offset(dir_buf);
+    bool found = false;
+    while (offset < buf_size) {
+        struct EXT2DirectoryEntry *e = get_directory_entry(dir_buf, offset);
+        if (e->rec_len == 0) {
+                break;
+        }
+        if (e->inode != 0) {
+            char *name = get_entry_name(e);
+            uint16_t len = e->name_len;
+            // 3) Jika cocok dengan target, print
+            if (len == strlen(target) &&
+                strncmp(name, target, len) == 0)
+            {
+                syscall(PUTS, (uint32_t)name, len, 0xF);
+                syscall(PUTS, (uint32_t)"\n", 1, 0xF);
+                found = true;
+            }
+        }
+        offset += e->rec_len;
+    }
+    if (!found) {
+        syscall(PUTS, (uint32_t)"[find] not found\n", 17, 0xF);
+    }
+}
+
 void run_command() {
     if (strncmp(command, "clear", 5) == 0) {
         syscall(CLEAR, 0, 0, 0);
@@ -104,16 +257,22 @@ void run_command() {
 
         // 2) parsing buffer: dapatkan pointer ke data block pertama
         uint8_t *dir_ptr = bls[0].buf;
-        // 3) cari offset entri pertama setelah "." dan ".."
+        uint32_t buf_size = BLOCK_SIZE * BLOCK_COUNT;
+        // mulai scan setelah "." dan ".."
         uint32_t offset = get_dir_first_child_offset(dir_ptr);
-        struct EXT2DirectoryEntry *entry = get_directory_entry(dir_ptr, offset);
 
-        // 4) loop sampai inode==0
-        while (entry && entry->inode != 0) {
-            // cetak nama (tidak perlu null-terminate, PUTS pakai length)
-            syscall(PUTS, (uint32_t)get_entry_name(entry), entry->name_len, 0xF);
-            syscall(PUTS, (uint32_t)"\n", 1, 0xF);
-            entry = get_next_directory_entry(entry);
+        // scan sampai akhir buffer, skip entry kosong
+        while (offset < buf_size) {
+            struct EXT2DirectoryEntry *entry = get_directory_entry(dir_ptr, offset);
+            // guard: kalau rec_len 0, berarti data korup atau habis, keluar loop
+            if (entry->rec_len == 0) {
+                break;
+            }
+            if (entry->inode != 0) {
+                syscall(PUTS, (uint32_t)get_entry_name(entry), entry->name_len, 0xF);
+                syscall(PUTS, (uint32_t)"\n", 1, 0xF);
+            }
+            offset += entry->rec_len;
         }
     } else if (strncmp(command, "cat ", 4) == 0) {
         char *file = command + 4;
@@ -148,7 +307,68 @@ void run_command() {
     }  else if (strncmp(command, "mkdir ", 6) == 0) {
         char *dirname = command + 6;
         do_mkdir(dirname);
-   }  else {
+   }  else if (strncmp(command, "cp ", 3) == 0) {
+        // parse argumen: cp SRC DST
+        char *space = strrchr(command + 3, ' ');
+        if (!space) {
+            syscall(PUTS, (uint32_t)"usage: cp SOURCE DEST\n", 21, 0xF);
+        } else {
+            *space = '\0';
+            const char *src = command + 3;
+            const char *dst = space + 1;
+            do_cp(src, dst);
+        }
+    }  else if (strncmp(command, "rm ", 3) == 0) {
+        // parse argumen: rm FILE
+        const char *name = command + 3;
+        if (*name == '\0') {
+            syscall(PUTS, (uint32_t)"usage: rm FILE\n", 16, 0xF);
+        } else {
+            do_rm(name);
+        }
+    } else if (strncmp(command, "mv ", 3) == 0) {
+        // parse argumen: mv SRC DST - hanya boleh 2 parameter
+        char *args = command + 3;
+        
+        // Count spaces to determine number of arguments
+        int space_count = 0;
+        char *ptr = args;
+        bool in_word = false;
+        
+        // Count words by counting transitions from space to non-space
+        while (*ptr) {
+            if (*ptr != ' ') {
+                if (!in_word) {
+                    space_count++;
+                    in_word = true;
+                }
+            } else {
+                in_word = false;
+            }
+            ptr++;
+        }
+        
+        if (space_count != 2) {
+            syscall(PUTS, (uint32_t)"Error: mv requires exactly 2 arguments\n", 39, 0xF);
+            syscall(PUTS, (uint32_t)"usage: mv SOURCE DEST\n", 22, 0xF);
+            return;
+        }
+        
+        // Original parsing logic (now safe because we validated argument count)
+        char *space = strrchr(command + 3, ' ');
+        *space = '\0';
+        const char *src = command + 3;
+        const char *dst = space + 1;
+        
+        do_mv(src, dst);
+    } else if (strncmp(command, "find ", 5) == 0) {
+        const char *name = command + 5;
+        if (*name == '\0') {
+            syscall(PUTS, (uint32_t)"usage: find NAME\n", 18, 0xF);
+        } else {
+            do_find(name);
+        }
+    } else { 
         syscall(PUTS, (uint32_t) "Command not found\n", 18, 0xF);
     }
 }
