@@ -1294,3 +1294,39 @@ void allocate_node_blocks(void *ptr, struct EXT2Inode *node, uint32_t preferred_
     
     sync_metadata();
 }
+
+uint32_t ext2_get_parent_inode(uint32_t dir_inode) {
+    struct EXT2Inode dir_node;
+    struct BlockBuffer buf;
+    // Ambil inode direktori saat ini
+    if (!get_inode(dir_inode, &dir_node, &buf)) {
+        return dir_inode;
+    }
+    // Jika bukan direktori, kembalikan inode sama
+    if ((dir_node.i_mode & EXT2_S_IFDIR) == 0) {
+        return dir_inode;
+    }
+    // Iterasi tiap data block direktori
+    uint32_t blocks = dir_node.i_blocks;
+    for (uint32_t bi = 0; bi < blocks; bi++) {
+        uint32_t block_id = dir_node.i_block[bi];
+        if (block_id == 0) continue;
+        struct BlockBuffer dirBuf;
+        read_blocks(&dirBuf, block_id, 1);
+        uint32_t offset = 0;
+        while (offset < BLOCK_SIZE) {
+            struct EXT2DirectoryEntry *entry = get_directory_entry(dirBuf.buf, offset);
+            if (entry->rec_len == 0) break; // End of directory entries
+            // Cek entry ".."
+            if (entry->inode != 0 && entry->name_len == 2) {
+                char *ename = get_entry_name(entry);
+                if (ename[0] == '.' && ename[1] == '.') {
+                    return entry->inode;
+                }
+            }
+            offset += entry->rec_len;
+        }
+    }
+    // Jika tidak ditemukan, tetap di direktori semula
+    return dir_inode;
+}

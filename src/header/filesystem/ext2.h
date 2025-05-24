@@ -459,4 +459,6 @@ bool find_entry(struct BlockBuffer *dirBuf, const char *name, uint8_t name_len,
                 struct EXT2DirectoryEntry **last_entry, uint32_t *last_entry_offset);
 bool is_directory(struct EXT2Inode *node);                
 bool get_inode(uint32_t inode, struct EXT2Inode *out_node, struct BlockBuffer *buffer);
+
+uint32_t ext2_get_parent_inode(uint32_t dir_inode);
 #endif

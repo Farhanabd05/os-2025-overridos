@@ -57,25 +57,41 @@ void get_command() {
 }
 
 void change_directory() {
-    struct BlockBuffer bl[2] = {0};
-     struct EXT2DriverRequest req = {
-        .buf = &bl,
-        .parent_inode = current_dir_inode,
-        .buffer_size = BLOCK_SIZE * BLOCK_COUNT,
-        .name_len = command_size - 3,  // "cd " = 3 chars
-        .name = command + 3            // Skip "cd "
-    };
+    size_t name_len = command_size - 3;    // panjang nama argumen setelah "cd "
+    char *name = command + 3;              // ptr ke argumen
 
-    int8_t result;
-    syscall(READ_DIR, (uint32_t) &req, (uint32_t) &result, 0);
-
-    if (result == 0) {
-        struct EXT2Inode *inode = (struct EXT2Inode *) (req.buf);
-        struct EXT2DirectoryEntry *entry = (struct EXT2DirectoryEntry *) inode->i_block[0];
-        current_dir_inode = entry->inode;
-        memcpy(path + path_size, get_entry_name(entry), entry->name_len);
+    // → nanti kita isi kode untuk naik ke parent
+    if (name_len == 2 && name[0]=='.' && name[1]=='.') {
+        uint32_t parent = ext2_get_parent_inode(current_dir_inode);
+        if (parent == current_dir_inode) {
+            syscall(PUTS, (uint32_t)"Already at root\n", 16, 0xC);
+        } else {
+            current_dir_inode = parent;
+            syscall(PUTS, (uint32_t)"Changed to parent directory\n", 28, 0xF);
+        }
+        return;  // <- **penting**: hindari jatuh ke kode READ_DIR berikutnya
     } else {
-        syscall(PUTS, (uint32_t) "Directory not found\n", 20, 0xC);
+        // → masuk ke logika default yang sudah ada
+        struct BlockBuffer bl[2] = {0};
+         struct EXT2DriverRequest req = {
+            .buf = &bl,
+            .parent_inode = current_dir_inode,
+            .buffer_size = BLOCK_SIZE * BLOCK_COUNT,
+            .name_len = name_len,  // "cd " = 3 chars
+            .name = name            // Skip "cd "
+        };
+    
+        int8_t result;
+        syscall(READ_DIR, (uint32_t) &req, (uint32_t) &result, 0);
+    
+        if (result == 0) {
+            struct EXT2Inode *inode = (struct EXT2Inode *) (req.buf);
+            struct EXT2DirectoryEntry *entry = (struct EXT2DirectoryEntry *) inode->i_block[0];
+            current_dir_inode = entry->inode;
+            memcpy(path + path_size, get_entry_name(entry), entry->name_len);
+        } else {
+            syscall(PUTS, (uint32_t) "Directory not found\n", 20, 0xC);
+        }
     }
 }
 
@@ -332,7 +348,7 @@ void run_command() {
     }  else if (strncmp(command, "mkdir ", 6) == 0) {
         char *dirname = command + 6;
         do_mkdir(dirname);
-   }  else if (strncmp(command, "cp ", 3) == 0) {
+    } else if (strncmp(command, "cp ", 3) == 0) {
         // parse argumen: cp SRC DST
         char *space = strrchr(command + 3, ' ');
         if (!space) {
@@ -393,6 +409,8 @@ void run_command() {
         } else {
             do_find(name);
         }
+    } else if (strncmp(command, "cd", 2) == 0) {
+        change_directory();
     } else { 
         syscall(PUTS, (uint32_t) "Command not found\n", 18, 0xF);
     }
