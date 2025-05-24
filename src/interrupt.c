@@ -93,7 +93,11 @@ void syscall(struct InterruptFrame frame) {
             *((int8_t *)frame.cpu.general.ecx) = delete(*(struct EXT2DriverRequest*)frame.cpu.general.ebx);
             break;
         case 4:
-            get_keyboard_buffer((char*) frame.cpu.general.ebx);
+                char *buf = (char*)frame.cpu.general.ebx;
+                // baca 1 karakter ke *buf
+                get_keyboard_buffer(buf);
+                // echo karakter ke layar warna putih
+                framebuffer_put(*buf, 0xF);
             break;
         case 5 :
             // put
@@ -101,7 +105,7 @@ void syscall(struct InterruptFrame frame) {
             break;
         case 6:
             // puts
-		    puts((char *)frame.cpu.general.ebx, frame.cpu.general.ecx, frame.cpu.general.edx);
+		    puts((char *)frame.cpu.general.ebx, frame.cpu.general.edx);
             break;
         case 7: 
             keyboard_state_activate();

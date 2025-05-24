@@ -89,7 +89,10 @@ inserter:
 user-shell:
 	@$(ASM) $(ASMFLAGS) $(SRC_DIR)/user/crt0.s -o crt0.o
 	@$(CC)  $(CFLAGS) -fno-pie $(SRC_DIR)/user/user-shell.c -o user-shell.o
-	@$(CC)  $(CFLAGS) -fno-pie $(SRC_DIR)/stdlib/string.c -o string.o
+	@$(CC)  $(CFLAGS) -fno-pie $(SRC_DIR)/stdlib/string.c -o string.o 
+	@$(CC)  $(CFLAGS) -fno-pie $(SRC_DIR)/ext2.c -o ext2.o
+	@$(CC)  $(CFLAGS) -fno-pie $(SRC_DIR)/disk.c -o disk.o
+	@$(CC)  $(CFLAGS) -fno-pie $(SRC_DIR)/portio.c -o portio.o
 	@$(LINKER) -T $(SRC_DIR)/user/user-linker.ld -melf_i386 --oformat=binary \
 			crt0.o user-shell.o string.o -o $(BUILD_DIR)/shell
 	@echo Linking object shell object files and generate flat binary...

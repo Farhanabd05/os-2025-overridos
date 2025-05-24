@@ -76,5 +76,5 @@ void print_number(uint32_t num, int row, int col, uint8_t fg, uint8_t bg);
 
 void framebuffer_newline(void);
 void framebuffer_put(char c,uint8_t fg_color);
-void puts(char* c, int len,  uint8_t fg_color);
+void puts(char* c,  uint8_t fg_color);
 #endif

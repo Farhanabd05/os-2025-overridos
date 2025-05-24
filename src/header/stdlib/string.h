@@ -54,4 +54,22 @@ void *memmove(void *dest, const void *src, size_t n);
 
 int strlen(const char *str);
 int strncmp(const char *s1, const char *s2, size_t n);
+
+char *strncpy(char *dest, const char *src, size_t n);
+
+int strcmp(const char *s1, const char *s2);
+
+char *strrchr(const char *s, int c);
+
+char *strcpy(char *dest, const char *src);
+
+char *strcat(char *dest, const char *src);
+size_t strcspn(const char *s1, const char *s2);
+
+/**
+ * @brief converts string to tokens of strings with user input delim
+ * @param str the string to be tokenized
+ * @param delim delimitor between each token
+ */
+// char* my_strtok(char* str, char delim);
 #endif
