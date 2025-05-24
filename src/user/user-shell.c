@@ -15,9 +15,11 @@
 
 #define MAX_COMMAND_SIZE 1024
 
-// struct FAT32DirectoryTable current_dir;
-char command[MAX_COMMAND_SIZE];
-int command_size = 0;
+static char path[1024];
+static int path_size = 0;
+static uint32_t current_dir = 1;
+static char command[MAX_COMMAND_SIZE];
+static int command_size = 0;
 
 void syscall(uint32_t eax, uint32_t ebx, uint32_t ecx, uint32_t edx) {
     __asm__ volatile("mov %0, %%ebx" : /* <Empty> */ : "r"(ebx));
@@ -39,7 +41,8 @@ void get_command() {
                 syscall(PUTS, (uint32_t) "\n", 1, 0xF);
                 break;
             }
-            if (c == '\b' && command_size > 0) {
+            if (c == '\b') {
+                if (command_size == 0) continue;
                 syscall(PUTS, (uint32_t) "\b", 1, 0xF);
                 command_size--;
             } else {
@@ -51,9 +54,34 @@ void get_command() {
     command[command_size] = '\0';
 }
 
+void change_directory() {
+    struct BlockBuffer bl[2] = {0};
+     struct EXT2DriverRequest req = {
+        .buf = &bl,
+        .parent_inode = current_dir,
+        .buffer_size = BLOCK_SIZE * BLOCK_COUNT,
+        .name_len = command_size - 3,  // "cd " = 3 chars
+        .name = command + 3            // Skip "cd "
+    };
+
+    int8_t result;
+    syscall(READ_DIR, (uint32_t) &req, (uint32_t) &result, 0);
+
+    if (result == 0) {
+        struct EXT2Inode *inode = (struct EXT2Inode *) (req.buf);
+        struct EXT2DirectoryEntry *entry = (struct EXT2DirectoryEntry *) inode->i_block[0];
+        current_dir = entry->inode;
+        memcpy(path + path_size, get_entry_name(entry), entry->name_len);
+    } else {
+        syscall(PUTS, (uint32_t) "Directory not found\n", 20, 0xC);
+    }
+}
+
 void run_command() {
     if (strncmp(command, "clear", 5) == 0) {
         syscall(CLEAR, 0, 0, 0);
+    } else if (strncmp(command, "cd", 2) == 0) {
+        change_directory();
     } else {
         syscall(PUTS, (uint32_t) "Command not found\n", 18, 0xF);
     }
