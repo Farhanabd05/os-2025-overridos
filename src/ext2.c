@@ -380,6 +380,56 @@ int8_t read_directory(struct EXT2DriverRequest *request) {
     return 0;
 }
 
+bool is_directory(struct EXT2Inode *node) {
+    return (node->i_mode & EXT2_S_IFDIR) != 0;
+}
+
+bool find_entry(struct BlockBuffer *dirBuf, const char *name, uint8_t name_len,
+                struct EXT2DirectoryEntry **last_entry, uint32_t *last_entry_offset) {
+    uint32_t offset = 0;
+    *last_entry = NULL;
+    *last_entry_offset = 0;
+
+    while (offset < BLOCK_SIZE) {
+        struct EXT2DirectoryEntry *entry = (struct EXT2DirectoryEntry *)((uint8_t *)dirBuf->buf + offset);
+        if (entry->rec_len == 0 || offset + entry->rec_len > BLOCK_SIZE) break;
+
+        if (entry->inode != 0 && entry->name_len == name_len) {
+            char *entry_name = get_entry_name(entry);
+            if (memcmp(entry_name, name, name_len) == 0)
+                return true; // Name already exists
+        }
+
+        *last_entry = entry;
+        *last_entry_offset = offset;
+        offset += entry->rec_len;
+    }
+
+    return false;
+}
+
+bool insert_new_entry(struct BlockBuffer *dirBuf, struct EXT2DirectoryEntry *last_entry,
+                      uint32_t last_entry_offset, uint32_t inode, const char *name,
+                      uint8_t name_len, uint8_t file_type) {
+    uint16_t last_actual_size = get_entry_record_len(last_entry->name_len);
+    uint16_t new_entry_size = get_entry_record_len(name_len);
+
+    if (last_entry->rec_len < last_actual_size + new_entry_size)
+        return false;
+
+    struct EXT2DirectoryEntry *new_entry =
+        (struct EXT2DirectoryEntry *)((uint8_t *)dirBuf->buf + last_entry_offset + last_actual_size);
+
+    new_entry->inode = inode;
+    new_entry->name_len = name_len;
+    new_entry->file_type = file_type;
+    new_entry->rec_len = last_entry->rec_len - last_actual_size;
+
+    memcpy((uint8_t *)new_entry + sizeof(struct EXT2DirectoryEntry), name, name_len);
+    last_entry->rec_len = last_actual_size;
+    return true;
+}
+
 // CRUD
 int8_t read(struct EXT2DriverRequest request) {
     // Validate parent inode
@@ -501,40 +551,56 @@ int8_t read(struct EXT2DriverRequest request) {
 }
 
 int8_t write(struct EXT2DriverRequest *request) {
-    if (request == NULL) return -1;
-
-    // Validate parent inode
-    uint32_t parent_inode = request->parent_inode;
-    if (parent_inode == 0) return 2;
+    if (!request || !request->name || request->name_len == 0) return -1;
+    if (request->parent_inode == 0) return 2;
 
     // Load parent inode
-    struct EXT2Inode parent_inode_struct;
-    if (!load_inode(parent_inode, &parent_inode_struct)) return 2;
+    struct BlockBuffer parent_inode_buf;
+    struct EXT2Inode parent_node;
+    if (!get_inode(request->parent_inode, &parent_node, &parent_inode_buf)) return -1;
+    if (!is_directory(&parent_node)) return 2;
 
-    // Ensure parent is a directory
-    if ((parent_inode_struct.i_mode & EXT2_S_IFDIR) == 0) return 2;
+    // Load parent directory block
+    struct BlockBuffer dirBuf;
+    read_blocks(&dirBuf, parent_node.i_block[0], 1);
 
-    // Check if the file/directory already exists
-    if (find_entry_in_directory(&parent_inode_struct, request->name, request->name_len)) {
-        return 1; // Entry already exists
-    }
+    // Check for name collision and get last entry
+    struct EXT2DirectoryEntry *last_entry = NULL;
+    uint32_t last_entry_offset = 0;
+    if (find_entry(&dirBuf, request->name, request->name_len, &last_entry, &last_entry_offset)) return 1;
+    if (!last_entry) return -1;
 
-    // Allocate a new inode
+    // Allocate new inode
     uint32_t new_inode = allocate_node();
     if (new_inode == 0) return -1;
 
-    // Initialize the new inode
-    struct EXT2Inode new_inode_struct;
-    initialize_inode(&new_inode_struct, request, parent_inode, new_inode);
+    // Load new inode buffer
+    struct BlockBuffer new_inode_buf;
+    struct EXT2Inode new_node;
+    if (!get_inode(new_inode, &new_node, &new_inode_buf)) return -1;
 
-    // Add the new entry to the parent directory
-    if (!add_entry_to_directory(&parent_inode_struct, new_inode, request->name, request->name_len, request->buffer_size == 0)) {
-        return -1; // Failed to add entry
+    bool is_dir = (request->buffer_size == 0);
+    if (is_dir) {
+        new_node.i_mode = EXT2_S_IFDIR;
+        init_directory_table(&new_node, new_inode, request->parent_inode);
+        bgdtCache.table[inode_to_bgd(new_inode)].bg_used_dirs_count++;
+    } else {
+        new_node.i_mode = EXT2_S_IFREG;
+        new_node.i_size = request->buffer_size;
+        new_node.i_blocks = (request->buffer_size + BLOCK_SIZE - 1) / BLOCK_SIZE;
+        allocate_node_blocks(request->buf, &new_node, inode_to_bgd(new_inode));
     }
 
-    // Sync metadata
-    sync_metadata();
+    sync_node(&new_node, new_inode);
 
+    // Insert new directory entry
+    if (!insert_new_entry(&dirBuf, last_entry, last_entry_offset, new_inode,
+                          request->name, request->name_len,
+                          is_dir ? EXT2_FT_DIR : EXT2_FT_REG_FILE)) return -1;
+
+    // Write updated directory block
+    write_blocks(&dirBuf, parent_node.i_block[0], 1);
+    sync_metadata();
     return 0;
 }
 
@@ -1227,70 +1293,4 @@ void allocate_node_blocks(void *ptr, struct EXT2Inode *node, uint32_t preferred_
     }
     
     sync_metadata();
-}
-
-// Debug Purposes
-uint32_t get_inode_for_path(const char *path) {
-    if (!path || path[0] != '/') return 0;
-    if (path[1] == '\0') return 2; // root inode is 2
-
-    char temp[64];
-    uint32_t current_inode = 2;
-    const char *start = path + 1;
-    const char *end = start;
-
-    while (*start) {
-        while (*end && *end != '/') end++;
-
-        int len = end - start;
-        if (len <= 0 || len > 64) return 0;
-        memcpy(temp, start, len);
-        temp[len] = 0;
-
-        struct EXT2DriverRequest req = {
-            .buf = NULL,
-            .name = temp,
-            .name_len = len,
-            .parent_inode = current_inode,
-            .buffer_size = 0,
-            .is_directory = true
-        };
-
-        struct BlockBuffer buf;
-        if (read_directory(&req) != 0) return 0;
-
-        struct EXT2Inode *inode;
-        uint32_t bgd = inode_to_bgd(current_inode);
-        uint32_t local = inode_to_local(current_inode);
-        uint32_t itb = bgdtCache.table[bgd].bg_inode_table;
-        read_blocks(&buf, itb + (local / INODES_PER_TABLE), 1);
-        inode = &((struct EXT2Inode *)buf.buf)[local % INODES_PER_TABLE];
-
-        bool found = false;
-        for (uint32_t i = 0; i < inode->i_blocks && !found; i++) {
-            uint32_t block = inode->i_block[i];
-            if (block == 0) continue;
-            struct BlockBuffer dirBuf;
-            read_blocks(&dirBuf, block, 1);
-            uint32_t offset = 0;
-            while (offset < BLOCK_SIZE) {
-                struct EXT2DirectoryEntry *entry = (struct EXT2DirectoryEntry *)(dirBuf.buf + offset);
-                if (entry->inode != 0 &&
-                    entry->name_len == len &&
-                    memcmp(get_entry_name(entry), temp, len) == 0) {
-                    current_inode = entry->inode;
-                    found = true;
-                    break;
-                }
-                if (entry->rec_len == 0) break;
-                offset += entry->rec_len;
-            }
-        }
-
-        if (!found) return 0;
-        if (*end == '/') end++;
-        start = end;
-    }
-
-    return current_inode;
 }
