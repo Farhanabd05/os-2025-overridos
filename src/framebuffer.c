@@ -145,8 +145,7 @@ void framebuffer_put(char c, uint8_t fg_color){
     }
 }
 
-void puts(char* c,  uint8_t fg_color) {
-    int len = strlen(c);
+void puts(char* c, int len,  uint8_t fg_color) {
     for(int i = 0; i < len; i++) {
         framebuffer_put(c[i], fg_color);
     }
