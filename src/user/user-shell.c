@@ -13,7 +13,6 @@
 #define PUTS 6 
 #define KEYBOARD 7
 #define CLEAR 8
-
 #define MAX_COMMAND_SIZE 1024
 
 static char path[1024] = "OverridOS@/:";
@@ -126,15 +125,12 @@ void change_directory() {
             if (path_size > 12) { // minimal "OverridOS@/:"
                 // Hapus trailing ':'
                 if (path[path_size - 1] == ':') path_size--;
-                
                 // Hapus trailing '/' jika ada
                 if (path[path_size - 1] == '/') path_size--;
-                
                 // Mundur sampai menemukan '/' (nama direktori sebelumnya)
                 while (path_size > 11 && path[path_size - 1] != '/') {
                     path_size--;
                 }
-                
                 // Tambahkan ':' di akhir
                 path[path_size++] = ':';
                 path[path_size] = '\0';
@@ -150,8 +146,8 @@ void change_directory() {
     struct EXT2DirectoryEntry *entry = get_directory_entry(dir_buf, 0);
 
     if (!entry || entry->inode == 0 || result != 0) {
-    syscall(PUTS, (uint32_t)"Directory not found\n", 20, 0xC);
-    return;
+        syscall(PUTS, (uint32_t)"Directory not found\n", 20, 0xC);
+        return;
     }
 
     current_dir_inode = entry->inode;
@@ -159,14 +155,11 @@ void change_directory() {
     // Update path dengan nama dari input (bukan dari entry)
     // Hapus trailing ':'
     if (path[path_size - 1] == ':') path_size--;
-
     // Tambahkan '/' jika belum ada
     if (path[path_size - 1] != '/') path[path_size++] = '/';
-
     // Gunakan nama dari input, bukan dari entry
     memcpy(path + path_size, name, name_len);
     path_size += name_len;
-
     // Tambahkan ':' di akhir
     path[path_size++] = ':';
     path[path_size] = '\0';
@@ -382,98 +375,79 @@ static void do_mv(const char *src, const char *dst) {
 
     if (is_file(src)) {
         // Jika keduanya file, kita bisa langsung copy
-        do_cp(src, dst);
-        do_rm(src);
-        return;
-    }
-
-    if (is_file(src) && is_directory(dst)) {
-        // Jika src adalah file dan dst adalah direktori, kita copy ke dst/src
-        char new_dst[512];
-        strcpy(new_dst, dst);
-        if (new_dst[strlen(new_dst) - 1] != '/') {
-            strcat(new_dst, "/");
-        }
-        strcat(new_dst, strrchr(src, '/') + 1); // ambil nama file dari src
-        do_cp(src, new_dst);
-        do_rm(src);
-        return;
-    }
-}
-// Ganti seluruh stub do_cpdir dengan implementasi ini:
-static void do_cpdir(const char *src, const char *dst) {
-    // 1) Pastikan src memang direktori
-    if (!is_directory(src)) {
-        syscall(PUTS, (uint32_t)"[cpdir] src is not a directory\n", 32, red);
-        return;
-    }
-    // 2) Jangan timpa file
-    if (is_file(dst)) {
-        syscall(PUTS, (uint32_t)"[cpdir] dst exists as file\n", 27, red);
-        return;
-    }
-    // 3) Buat dst jika belum ada
-    if (!is_directory(dst)) {
-        do_mkdir(dst);
-    }
-
-    // 4) Baca isi src dengan READ_DIR
-    struct BlockBuffer bls[BLOCK_COUNT] = {0};
-    struct EXT2DriverRequest rd_req = {
-        .buf          = bls,
-        .name         = (char*)src,
-        .name_len     = strlen(src),
-        .parent_inode = current_dir_inode,
-        .buffer_size  = BLOCK_SIZE * BLOCK_COUNT,
-        .is_directory = true
-    };
-    int32_t dir_ret = 0;
-    syscall(READ_DIR, (uint32_t)&rd_req, (uint32_t)&dir_ret, 0);
-    if (dir_ret != 0) {
-        syscall(PUTS, (uint32_t)"[cpdir] READ_DIR error\n", 23, red);
-        return;
-    }
-
-    // 5) Iterasi setiap entry di dalam bls
-    uint32_t offset = get_dir_first_child_offset(bls);
-    while (offset > 0) {
-        struct EXT2DirectoryEntry *entry = get_directory_entry(bls, offset);
-        // ambil nama entry
-        char name[256];
-        memcpy(name,
-               (char*)entry + sizeof(struct EXT2DirectoryEntry),
-               entry->name_len);
-        name[entry->name_len] = '\0';
-
-        // lewati "." dan ".."
-        if (entry->inode != 0 &&
-            strcmp(name, ".") != 0 &&
-            strcmp(name, "..") != 0) {
-
-            // bangun path baru: src/name  dan dst/name
-            char src_path[512];
-            char dst_path[512];
-            strcpy(src_path, src);
-            strcat(src_path, "/");
-            strcat(src_path, name);
-            strcpy(dst_path, dst);
-            strcat(dst_path, "/");
-            strcat(dst_path, name);
-
-            if (entry->file_type == 2 /* S_IFDIR */) {
-                // recursive untuk sub-direktori
-                do_cpdir(src_path, dst_path);
-            } else {
-                // file biasa, panggil do_cp
-                do_cp(src_path, dst_path);
+        if (is_directory(dst)) {
+            // Jika src adalah file dan dst adalah direktori, kita copy ke dst/src
+            // tambahkan file ke dir yang dipilih
+            // cari nomor inode dari dst
+            struct BlockBuffer bls[BLOCK_COUNT] = {0};
+            struct EXT2DriverRequest req = {
+                .buf          = bls,
+                .name         = (char*)dst,
+                .name_len     = strlen(dst),
+                .parent_inode = current_dir_inode,
+                .buffer_size  = BLOCK_SIZE * BLOCK_COUNT
+            };
+            int32_t dir_ret = 0;
+            syscall(READ_DIR, (uint32_t)&req, (uint32_t)&dir_ret, 0);
+            if (dir_ret != 0) {
+                syscall(PUTS, (uint32_t)"[mv] READ_DIR error\n", 21, red);
+                return;
             }
-        }
+            // ambil inode dari direktori dst
+            struct EXT2DirectoryEntry *entry = get_directory_entry(bls, 0);
+            if (!entry || entry->inode == 0) {
+                syscall(PUTS, (uint32_t)"[mv] dst directory not found\n", 29, red);
+                return;
+            }
+            uint32_t dst_inode = entry->inode;
+            
+            // 1) siapkan buffer untuk baca (BLOCK_COUNT sudah didefinisikan)
+            struct BlockBuffer buf[BLOCK_COUNT] = {0};
 
-        // loncat ke entry berikutnya
-        entry = get_next_directory_entry(entry);
-        if (!entry) break;
-        offset = (char*)entry - (char*)bls;
+            // 2) siapkan request READ untuk file src
+            struct EXT2DriverRequest read_req = {
+                .buf           = buf,
+                .name          = (char*)src,
+                .name_len      = strlen(src),
+                .parent_inode  = current_dir_inode,
+                .buffer_size   = BLOCK_SIZE * BLOCK_COUNT,
+                .is_directory  = false
+            };
+
+            // 3) panggil syscall READ
+            int32_t rret = 0;
+            syscall(READ, (uint32_t)&read_req, (uint32_t)&rret, 0);
+
+            // 4) laporkan hasilnya
+            if (rret != 0) {
+                syscall(PUTS, (uint32_t)"[cp] READ ERR\n", 14, red);
+                return;
+            }
+
+            // 5) siapkan read_request WRITE untuk file dst
+            struct EXT2DriverRequest wreq = {
+                .buf           = buf,
+                .name          = (char*)src, // nama file src
+                .name_len      = strlen(src),
+                .parent_inode  = dst_inode, // inode dari direktori dst
+                .buffer_size   = BLOCK_SIZE * BLOCK_COUNT,
+                .is_directory  = false
+            };
+            int32_t wret = 0;
+            syscall(WRITE, (uint32_t)&wreq, (uint32_t)&wret, 0);
+
+            // 6) laporkan hasil WRITE
+            if (wret != 0) {
+                syscall(PUTS, (uint32_t)"[cp] WRITE ERR\n", 15, red);
+                return;
+            }
+            do_rm(src); // hapus file src setelah copy
+        } else {
+            do_cp(src, dst);
+            do_rm(src);
+        }
     }
+
 }
 
 void run_command() {
@@ -624,18 +598,6 @@ void run_command() {
         } else {
             syscall(PUTS, (uint32_t)"[stat] not found\n", 17, red);
         }
-    } else if (strncmp(command, "cpdir ", 6) == 0) {
-        // parse argumen: cpdir SRC_DIR DST_DIR
-        char *args = command + 6;
-        char *space = strrchr(args, ' ');
-        if (!space) {
-            syscall(PUTS, (uint32_t)"usage: cpdir SRC_DIR DST_DIR\n", 29, red);
-        } else {
-            *space = '\0';
-            const char *src = args;
-            const char *dst = space + 1;
-            do_cpdir(src, dst);
-        }
     } else {
         syscall(PUTS, (uint32_t) "Command not found\n", 18, red);
     }
@@ -645,38 +607,49 @@ void run_command() {
 
 int main(void) {
     syscall(KEYBOARD, 0, 0, 0);
-    {
+    { struct BlockBuffer write_buf[BLOCK_COUNT] = {0}; const char *msg = "Hello from Ext2 FS!\n"; memcpy(write_buf[0].buf, msg, strlen(msg)); struct EXT2DriverRequest wr_req = { .buf = write_buf, .name = "hello.txt", .name_len = strlen("hello.txt"), .parent_inode = current_dir_inode, .buffer_size = strlen(msg), }; int32_t wret; syscall(WRITE, (uint32_t)&wr_req, (uint32_t)&wret, 0); }
+    { struct BlockBuffer write_buf[BLOCK_COUNT] = {0}; const char *msg = "Hello from\n babimo!\n"; memcpy(write_buf[0].buf, msg, strlen(msg)); struct EXT2DriverRequest wr_req = { .buf = write_buf, .name = "babimo", .name_len = strlen("babimo"), .parent_inode = current_dir_inode, .buffer_size = strlen(msg), }; int32_t wret; syscall(WRITE, (uint32_t)&wr_req, (uint32_t)&wret, 0); }
+
+    do_mkdir("testdir");
+    do_mkdir("testdir2");
+    struct BlockBuffer bls[BLOCK_COUNT] = {0};
+    struct EXT2DriverRequest req = {
+        .buf          = bls,
+        .name         = "testdir",
+        .name_len     = strlen("testdir"),
+        .parent_inode = current_dir_inode,
+        .buffer_size  = BLOCK_SIZE * BLOCK_COUNT
+    };
+    int32_t retcode = 0;
+    syscall(READ_DIR, (uint32_t)&req, (uint32_t)&retcode, 0);
+    if (retcode != 0) {
+        syscall(PUTS, (uint32_t)"[init] READ_DIR testdir ERR\n", 28, red);
+        return -1;
+    }
+    uint8_t *dir_buf = bls[0].buf;
+    struct EXT2DirectoryEntry *entry = get_directory_entry(dir_buf, 0);
+    if (!entry || entry->inode == 0) {
+        syscall(PUTS, (uint32_t)"[init] testdir not found\n", 26, red);
+        return -1;
+    }
+    for (int i = 0; i < 2; i++) {
         struct BlockBuffer write_buf[BLOCK_COUNT] = {0};
-        const char *msg = "Hello from Ext2 FS!\n";
+        char filename[32];
+        const char *msg;
+        strcpy(filename, i == 0 ? "file1" : "file2"); msg = i == 0 ? "Hello from file in testdir 111!\n" : "Hello from file in testdir 222!\n";
         // copy pesan ke buffer driver
         memcpy(write_buf[0].buf, msg, strlen(msg));
         struct EXT2DriverRequest wr_req = {
             .buf          = write_buf,
-            .name         = "hello.txt",
-            .name_len     = strlen("hello.txt"),
-            .parent_inode = current_dir_inode,
+            .name         = filename,
+            .name_len     = strlen(filename),
+            .parent_inode = entry->inode, // inode dari testdir
             .buffer_size  = strlen(msg),
         };
         int32_t wret;
         syscall(WRITE, (uint32_t)&wr_req, (uint32_t)&wret, 0);
-        // (abaikan wret==0 atau !=0 untuk testing awal)
     }
-    {
-        struct BlockBuffer write_buf[BLOCK_COUNT] = {0};
-        const char *msg = "Hello from\n babimo!\n";
-        // copy pesan ke buffer driver
-        memcpy(write_buf[0].buf, msg, strlen(msg));
-        struct EXT2DriverRequest wr_req = {
-            .buf          = write_buf,
-            .name         = "babimo",
-            .name_len     = strlen("babimo"),
-            .parent_inode = current_dir_inode,
-            .buffer_size  = strlen(msg),
-        };
-        int32_t wret;
-        syscall(WRITE, (uint32_t)&wr_req, (uint32_t)&wret, 0);
-        // (abaikan wret==0 atau !=0 untuk testing awal)
-    }
+
     while (true) {
         syscall(PUTS, (uint32_t) path, path_size, light_cyan);
         get_command();
