@@ -279,22 +279,99 @@ static void do_rm(const char *name) {
         syscall(PUTS, (uint32_t)"[rm] ERR\n", 9, red);
     }
 }
-
-static void do_mv(const char *src, const char *dst) {
-    // nanti kita isi logika move-nya
-    void *src_buf = (void*)src;
-    if (src_buf == NULL) {
-        syscall(PUTS, (uint32_t)"[cp] src_buf NULL\n", 18, red);
-        return;
+// di paling atas (setelah #includes), atau tepat sebelum static void do_mv(...)
+static uint32_t find_dir(const char *name, uint32_t parent_inode) {
+    // siapkan buffer untuk baca direktori
+    struct BlockBuffer bls[BLOCK_COUNT] = {0};
+    struct EXT2DriverRequest req = {
+        .buf           = bls,
+        .name          = ".",                // kita ingin baca seluruh isi parent
+        .name_len      = 1,
+        .parent_inode  = parent_inode,
+        .buffer_size   = BLOCK_SIZE * BLOCK_COUNT,
+        .is_directory  = true
+    };
+    // baca isi direktori parent_inode
+    if (read_directory(&req) != 0) {
+        // gagal baca direktori
+        return 0;
     }
+    // iterasi seluruh entry
+    uint32_t offset = get_dir_first_child_offset(bls[0].buf);
+    while (offset < req.buffer_size) {
+        struct EXT2DirectoryEntry *entry = get_directory_entry(bls[0].buf, offset);
+        const char *entry_name = get_entry_name(entry);
+        // cocokkan nama dan tipe harus directory
+        if (entry->name_len == strlen(name)
+            && strncmp(entry_name, name, entry->name_len) == 0
+            && entry->file_type == EXT2_FT_DIR) {
+            return entry->inode;
+        }
+        if (entry->rec_len == 0) break;
+        offset += entry->rec_len;
+    }
+    return 0;  // tidak ketemu
+}
+
+// Cari regular file dengan nama `name` di parent `parent_inode`
+static uint32_t find(const char *name, uint32_t parent_inode) {
+    // buffer untuk baca direktori
+    struct BlockBuffer bls[BLOCK_COUNT] = {0};
+    struct EXT2DriverRequest req = {
+        .buf           = bls,
+        .name          = ".",                // baca seluruh isi direktori
+        .name_len      = 1,
+        .parent_inode  = parent_inode,
+        .buffer_size   = BLOCK_SIZE * BLOCK_COUNT,
+        .is_directory  = true
+    };
+    // baca direktori
+    if (read_directory(&req) != 0) {
+        return 0;
+    }
+    // mulai dari offset entri pertama
+    uint32_t offset = get_dir_first_child_offset(bls[0].buf);
+    while (offset < req.buffer_size) {
+        struct EXT2DirectoryEntry *entry = get_directory_entry(bls[0].buf, offset);
+        const char *entry_name = get_entry_name(entry);
+        // cocokkan nama dan harus file biasa
+        if (entry->name_len == strlen(name)
+            && strncmp(entry_name, name, entry->name_len) == 0
+            && entry->file_type == EXT2_FT_REG_FILE) {
+            return entry->inode;
+        }
+        if (entry->rec_len == 0) break;
+        offset += entry->rec_len;
+    }
+    return 0;  // tidak ketemu
+}
+
+ static void do_mv(const char *src, const char *dst) {
     void *dst_buf = (void*)dst;
     if (dst_buf == NULL) {
-        syscall(PUTS, (uint32_t)"[cp] dst_buf NULL\n", 18, red);
+        syscall(PUTS, (uint32_t)"[mv] dst_buf NULL\n", 18, red);
         return;
     }
-    do_cp(src, dst);
-    do_rm(src);
+    // stub
+    // 1. Cari inode: file vs directory
+    uint32_t file_inode = find(src, current_dir_inode);
+    uint32_t dir_inode  = find_dir(src, current_dir_inode);
+
+    // 2. Beri tahu hasil deteksi
+    if (file_inode) {
+        syscall(PUTS, (uint32_t)"[mv] file detected: ", 20, 0xF);
+        // nanti: do_cp(src,dst)  do_rm(src)
+    }
+    else if (dir_inode) {
+        syscall(PUTS, (uint32_t)"[mv] directory detected: ", 25, 0xF);
+        // nanti: cp_dir(src,dst)  rm_dir(src)
+    }
+    else {
+        syscall(PUTS, (uint32_t)"mv: source not found\n",
+                   strlen("mv: source not found\n"), 0xF);
+    }
 }
+
 
 static void do_find(const char *target) {
     void *target_buf = (void*)target;
