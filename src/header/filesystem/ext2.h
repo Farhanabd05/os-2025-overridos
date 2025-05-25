@@ -456,9 +456,12 @@ bool insert_new_entry(struct BlockBuffer *dirBuf, struct EXT2DirectoryEntry *las
                       uint32_t last_entry_offset, uint32_t inode, const char *name,
                       uint8_t name_len, uint8_t file_type);
 bool find_entry(struct BlockBuffer *dirBuf, const char *name, uint8_t name_len,
-                struct EXT2DirectoryEntry **last_entry, uint32_t *last_entry_offset);
-bool is_directory(struct EXT2Inode *node);                
+                struct EXT2DirectoryEntry **last_entry, uint32_t *last_entry_offset);             
 bool get_inode(uint32_t inode, struct EXT2Inode *out_node, struct BlockBuffer *buffer);
 
 uint32_t ext2_get_parent_inode(uint32_t dir_inode);
+
+bool ext2_rename_dir(uint32_t parent_inode,
+                     const char *old_name,
+                     const char *new_name);
 #endif

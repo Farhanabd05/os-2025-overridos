@@ -1,4 +1,5 @@
 #include "header/filesystem/ext2.h"
+#include "header/driver/disk.h"
 
 const uint8_t fs_signature[BLOCK_SIZE] = {
     'C', 'o', 'u', 'r', 's', 'e', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ',  ' ',
@@ -1242,4 +1243,190 @@ uint32_t get_inode_for_path(const char *path) {
     }
 
     return current_inode;
+}
+
+bool get_inode(uint32_t inode, struct EXT2Inode *out_node, struct BlockBuffer *buffer) {
+    if (inode == 0) return false;
+    
+    uint32_t bgd = inode_to_bgd(inode);
+    uint32_t local = inode_to_local(inode);
+    uint32_t itb = bgdtCache.table[bgd].bg_inode_table;
+    uint32_t block_index = itb + (local / INODES_PER_TABLE);
+    
+    read_blocks(buffer, block_index, 1);
+    *out_node = ((struct EXT2Inode *)buffer->buf)[local % INODES_PER_TABLE];
+    
+    return true;
+}
+
+bool ext2_rename_dir(uint32_t parent_inode,
+                     const char *old_name,
+                     const char *new_name)
+{
+    (void)old_name;
+    (void)new_name;
+    
+    // ✅ QUICK FIX: Manual check dan re-init bgdtCache jika perlu
+    if (bgdtCache.table[0].bg_inode_table == 0) {
+        // Re-initialize bgdtCache
+        struct BlockBuffer buf;
+        read_blocks(&buf, 2, 1);
+        memcpy(&bgdtCache, buf.buf, sizeof(bgdtCache));
+        
+        // Jika masih 0, berarti filesystem corrupt atau belum dibuat
+        if (bgdtCache.table[0].bg_inode_table == 0) {
+            return false;
+        }
+    }
+    // Debug: cek nilai parent_inode
+    if (parent_inode == 0 || parent_inode > 1000) {
+        return false;
+    }
+    
+    // 1. Cari bgd & offset inode parent
+    uint32_t parent_bgd   = inode_to_bgd(parent_inode);
+    uint32_t parent_local = inode_to_local(parent_inode);
+    
+    // ✅ DEBUG: Print bgd dan local values
+    // Set breakpoint here dan cek values di debugger:
+    // - parent_inode (should be valid, e.g., 1 for root)
+    // - parent_bgd (should be 0 for root)
+    // - parent_local (should be 0 for root)
+    
+    // Debug: cek nilai bgd dan local
+    if (parent_bgd >= GROUPS_COUNT) {
+        return false;
+    }
+    
+    // ✅ DEBUG: Check bgdtCache initialization
+    uint32_t itb = bgdtCache.table[parent_bgd].bg_inode_table;
+    
+    // Set breakpoint here dan cek:
+    // - bgdtCache.table[0].bg_inode_table (should be 5 for group 0)
+    // - bgdtCache.table[parent_bgd].bg_inode_table
+    
+    if (itb == 0) {
+        // ✅ PERBAIKAN: bgdtCache tidak terinisialisasi dengan benar
+        return false;
+    }
+    
+    uint32_t block_index = itb + (parent_local / INODES_PER_TABLE);
+    
+    // ✅ DEBUG: Print block_index calculation
+    // Set breakpoint here dan cek:
+    // - itb (should be 5 for group 0)
+    // - parent_local / INODES_PER_TABLE (should be 0 for first inode table block)
+    // - block_index (should be 5 for root inode)
+    
+    // ✅ TAMBAHAN: Validasi block_index
+    if (block_index == 0 || block_index > 10000) {
+        return false;
+    }
+        struct BlockBuffer buf;
+    // 2. Baca block yang berisi tabel inode
+    read_blocks(&buf, block_index, 1);
+    struct EXT2Inode *parent_node =
+        &((struct EXT2Inode*)buf.buf)[parent_local % INODES_PER_TABLE];
+    
+    // ✅ TAMBAHAN: Validasi i_mode dulu sebelum i_size
+    if (parent_node->i_mode == 0 || parent_node->i_mode == 0xFFFF) {
+        // Inode kosong atau corrupt
+        return false;
+    }
+    
+    // Debug: cek i_mode dan i_size
+    if ((parent_node->i_mode & EXT2_S_IFDIR) == 0) {
+        return false;
+    }
+    
+    // ✅ PERBAIKAN: Validasi i_size yang lebih fleksibel
+    if (parent_node->i_size == 0 || parent_node->i_size > BLOCK_SIZE * 16) {
+        // Direktori kosong atau terlalu besar (suspect)
+        return false;
+    }
+    
+    // Use read_directory to get directory contents
+    struct BlockBuffer bl[2] = {0};  // ✅ Perbaiki ukuran buffer
+    struct EXT2DriverRequest req = {
+        .buf = bl,
+        .parent_inode = parent_inode,
+        .buffer_size = BLOCK_SIZE * 2,  // ✅ Perbaiki buffer_size
+        .name_len = 1,
+        .name = "."
+    };
+    
+    // Read directory contents
+    int8_t result = read_directory(&req);
+    if (result != 0) {
+        return false;
+    }
+
+    bool found = false;
+    uint32_t found_block = 0;
+    uint32_t entry_offset = 0;
+    (void)found_block; // To avoid unused variable warning
+    (void)entry_offset; // To avoid unused variable warning
+    
+    // Get first child offset and start searching
+    uint32_t offset = get_dir_first_child_offset(req.buf);
+    
+    // Loop through directory entries to find old_name
+    while (offset < BLOCK_SIZE * 16) {
+        struct EXT2DirectoryEntry *entry = get_directory_entry(req.buf, offset);
+        if (entry->rec_len == 0) {
+            break; // No more entries
+        }
+        
+        if (entry->inode != 0 && entry->name_len == strlen(old_name) &&
+            strncmp(get_entry_name(entry), old_name, strlen(old_name)) == 0) {
+            // Entry found
+            found = true;
+            found_block = parent_node->i_block[0]; // Directory block
+            entry_offset = offset;
+            break;
+        }
+        offset += entry->rec_len;
+    }
+
+    if (!found) {
+        // kprintf("[rename] '%s' gak ditemukan di inode %u\n",
+        //        old_name, parent_inode);
+        return false;
+    }
+
+    // kalau sudah sampai sini berarti entry old_name ditemukan—
+    // nanti kita pakai found_block & entry_offset untuk mengganti namanya.
+        // 4. Update name_len dan isi nama baru
+    struct EXT2DirectoryEntry *entry =
+        get_directory_entry(req.buf, entry_offset);
+    uint8_t old_len = entry->name_len;
+    uint8_t new_len = (uint8_t)strlen(new_name);
+
+    if (new_len > old_len) {
+        // kprintf("[rename] nama baru '%s' terlalu panjang (max %u)\n",
+        //         new_name, old_len);
+        return false;
+    }
+
+    // Set panjang nama baru
+    entry->name_len = new_len;
+    // Salin teks nama baru
+    char *name_ptr = get_entry_name(entry);
+    memcpy(name_ptr, new_name, new_len);
+    // Bersihkan sisa byte jika nama baru lebih pendek
+    for (uint8_t i = new_len; i < old_len; i++) {
+        name_ptr[i] = 0;
+    }
+
+    // 5. Tulis kembali blok directory yang diubah
+    struct BlockBuffer writeBuf = {0};
+    // Copy buffer hasil read_directory ke BlockBuffer
+    memcpy(writeBuf.buf, req.buf, BLOCK_SIZE);
+    write_blocks(&writeBuf, found_block, 1);
+
+    // kprintf("[rename] '%s' → '%s' berhasil di inode %u\n",
+    //         old_name, new_name, parent_inode);
+    return true;
+    return true;
+
 }
