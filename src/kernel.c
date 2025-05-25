@@ -5,6 +5,7 @@
 #include "header/driver/keyboard.h"
 #include "header/driver/disk.h"
 #include "header/filesystem/ext2.h"
+#include "header/process/process.h"
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -30,11 +31,11 @@ void kernel_setup(void) {
         .buffer_size           = 0x100000,
         .name_len              = 5,
     };
-    read(request);
-
     // Set TSS $esp pointer and jump into shell 
     set_tss_kernel_current_stack();
-    kernel_execute_user_program((uint8_t*) 0);
+    process_create_user_process(request);
+    paging_use_page_directory(_process_list[0].context.page_directory_virtual_addr);
+    kernel_execute_user_program((void*) 0x0);
 
     while (true);
 }

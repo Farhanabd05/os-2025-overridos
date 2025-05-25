@@ -47,6 +47,16 @@ void activate_keyboard_interrupt(void)
     out(PIC1_DATA, in(PIC1_DATA) & ~(1 << IRQ_KEYBOARD));
 }
 
+void uint32_to_hex(uint32_t value, char *out) {
+    const char *hex = "0123456789ABCDEF";
+    out[0] = '0';
+    out[1] = 'x';
+    for (int i = 0; i < 8; i++) {
+        out[2 + i] = hex[(value >> (28 - i * 4)) & 0xF];
+    }
+    out[10] = '\0';
+}
+
 void main_interrupt_handler(struct InterruptFrame frame)
 {
     switch (frame.int_number)
@@ -60,6 +70,18 @@ void main_interrupt_handler(struct InterruptFrame frame)
         break;
     case  PAGE_FAULT:
         // Handle page fault
+    uint32_t cr2;
+    __asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
+
+    char msg1[] = "[Page Fault] Virtual address: ";
+    char addr_hex[11];
+    uint32_to_hex(cr2, addr_hex);
+
+    puts(msg1, strlen(msg1), 0xC);
+    puts(addr_hex, strlen(addr_hex), 0xC);
+    puts("\n", 1, 0xC);
+
+    while (1) __asm__("hlt");
         __asm__("hlt");
         break;
     }
