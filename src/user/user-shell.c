@@ -649,7 +649,9 @@ int main(void) {
         int32_t wret;
         syscall(WRITE, (uint32_t)&wr_req, (uint32_t)&wret, 0);
     }
-
+    current_dir_inode = entry->inode;
+    do_mkdir("testdir3");
+    current_dir_inode = 1; // kembali ke root
     while (true) {
         syscall(PUTS, (uint32_t) path, path_size, light_cyan);
         get_command();

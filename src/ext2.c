@@ -581,6 +581,86 @@ int8_t write(struct EXT2DriverRequest *request) {
     return 0;
 }
 
+void compact_directory(uint32_t parent_inode) {
+    uint32_t parent_bgd = inode_to_bgd(parent_inode);
+    uint32_t parent_local = inode_to_local(parent_inode);
+    struct BlockBuffer buf;
+    uint32_t parent_itb = bgdtCache.table[parent_bgd].bg_inode_table;
+    uint32_t parent_block_index = parent_itb + (parent_local / INODES_PER_TABLE);
+    read_blocks(&buf, parent_block_index, 1);
+    struct EXT2Inode *parent_node = &((struct EXT2Inode *)buf.buf)[parent_local % INODES_PER_TABLE];
+    
+    if ((parent_node->i_mode & EXT2_S_IFDIR) == 0) return;
+    
+    uint32_t dir_block = parent_node->i_block[0];
+    struct BlockBuffer dirBuf;
+    read_blocks(&dirBuf, dir_block, 1);
+    
+    // Buffer untuk directory yang sudah di-compact
+    struct BlockBuffer compactedBuf;
+    memset(&compactedBuf, 0, BLOCK_SIZE);
+    
+    uint32_t src_offset = 0;
+    uint32_t dst_offset = 0;
+    
+    // Scan semua entries
+    while (src_offset < BLOCK_SIZE) {
+        struct EXT2DirectoryEntry *src_entry = get_directory_entry(dirBuf.buf, src_offset);
+        
+        // Break jika rec_len tidak valid
+        if (src_entry->rec_len == 0 || 
+            src_offset + src_entry->rec_len > BLOCK_SIZE) {
+            break;
+        }
+        
+        // Skip entry yang kosong (inode == 0)
+        if (src_entry->inode == 0) {
+            src_offset += src_entry->rec_len;
+            continue;
+        }
+        
+        // Copy entry yang valid
+        uint16_t actual_size = sizeof(struct EXT2DirectoryEntry) + src_entry->name_len;
+        uint16_t aligned_size = (actual_size + 3) & ~3;
+        
+        struct EXT2DirectoryEntry *dst_entry = get_directory_entry(compactedBuf.buf, dst_offset);
+        
+        // Copy entry header
+        dst_entry->inode = src_entry->inode;
+        dst_entry->name_len = src_entry->name_len;
+        dst_entry->file_type = src_entry->file_type;
+        dst_entry->rec_len = aligned_size;
+        
+        // Copy nama
+        char *src_name = get_entry_name(src_entry);
+        char *dst_name = get_entry_name(dst_entry);
+        memcpy(dst_name, src_name, src_entry->name_len);
+        
+        dst_offset += aligned_size;
+        src_offset += src_entry->rec_len;
+    }
+    
+    // Entry terakhir harus menggunakan sisa ruang di blok
+    if (dst_offset > 0) {
+        uint32_t last_entry_start = 0;
+        uint32_t offset = 0;
+        
+        // Cari entry terakhir
+        while (offset < dst_offset) {
+            struct EXT2DirectoryEntry *entry = get_directory_entry(compactedBuf.buf, offset);
+            last_entry_start = offset;
+            offset += entry->rec_len;
+        }
+        
+        // Update rec_len entry terakhir untuk menggunakan sisa ruang
+        struct EXT2DirectoryEntry *last_entry = get_directory_entry(compactedBuf.buf, last_entry_start);
+        last_entry->rec_len = BLOCK_SIZE - last_entry_start;
+    }
+    
+    // Tulis kembali directory yang sudah di-compact
+    write_blocks(&compactedBuf, dir_block, 1);
+}
+
 int8_t delete(struct EXT2DriverRequest request) {
     uint32_t parent_inode = request.parent_inode;
     if (parent_inode == 0) {
@@ -661,6 +741,7 @@ int8_t delete(struct EXT2DriverRequest request) {
     deallocate_node(entry->inode);
     entry->inode = 0;
     write_blocks(&targetBuf, entry_block, 1);
+    compact_directory(request.parent_inode);
     sync_metadata();
     return 0; // Operation successful - unchanged
 }
@@ -1345,88 +1426,127 @@ bool ext2_rename_dir(uint32_t parent_inode,
         return false;
     }
     
-    // Use read_directory to get directory contents
-    struct BlockBuffer bl[2] = {0};  // ✅ Perbaiki ukuran buffer
+    struct BlockBuffer bl[2] = {0};
     struct EXT2DriverRequest req = {
         .buf = bl,
         .parent_inode = parent_inode,
-        .buffer_size = BLOCK_SIZE * 2,  // ✅ Perbaiki buffer_size
+        .buffer_size = BLOCK_SIZE * 2,
         .name_len = 1,
         .name = "."
     };
     
-    // Read directory contents
-    int8_t result = read_directory(&req);
-    if (result != 0) {
-        return false;
-    }
-
-    bool found = false;
-    uint32_t found_block = 0;
-    uint32_t entry_offset = 0;
-    (void)found_block; // To avoid unused variable warning
-    (void)entry_offset; // To avoid unused variable warning
+    if (read_directory(&req) != 0) return false;
     
-    // Get first child offset and start searching
+    // 2. Cari entry yang akan di-rename
+    uint32_t old_entry_offset = 0;
+    struct EXT2DirectoryEntry *old_entry = NULL;
+    bool found_old = false;
+    
     uint32_t offset = get_dir_first_child_offset(req.buf);
-    
-    // Loop through directory entries to find old_name
-    while (offset < BLOCK_SIZE * 16) {
+    while (offset < BLOCK_SIZE * 2) {
         struct EXT2DirectoryEntry *entry = get_directory_entry(req.buf, offset);
-        if (entry->rec_len == 0) {
-            break; // No more entries
-        }
+        if (entry->rec_len == 0) break;
         
-        if (entry->inode != 0 && entry->name_len == strlen(old_name) &&
+        if (entry->inode != 0 && 
+            entry->name_len == strlen(old_name) &&
             strncmp(get_entry_name(entry), old_name, strlen(old_name)) == 0) {
-            // Entry found
-            found = true;
-            found_block = parent_node->i_block[0]; // Directory block
-            entry_offset = offset;
+            old_entry = entry;
+            old_entry_offset = offset;
+            found_old = true;
             break;
         }
         offset += entry->rec_len;
     }
-
-    if (!found) {
-        // kprintf("[rename] '%s' gak ditemukan di inode %u\n",
-        //        old_name, parent_inode);
+    
+    if (!found_old) return false;
+    
+    // 3. Hitung ruang yang dibutuhkan untuk nama baru
+    uint16_t new_entry_size = get_entry_record_len(strlen(new_name));
+    
+    // 4. Cari tempat kosong yang cukup
+    offset = get_dir_first_child_offset(req.buf);
+    uint32_t available_space = 0;
+    uint32_t insert_offset = 0;
+    struct EXT2DirectoryEntry *insert_after = NULL;
+    bool found_space = false;
+    
+    while (offset < BLOCK_SIZE * 2) {
+        struct EXT2DirectoryEntry *entry = get_directory_entry(req.buf, offset);
+        if (entry->rec_len == 0) break;
+        
+        // Skip entry yang akan di-rename (jangan hitung sebagai ruang kosong)
+        if (offset == old_entry_offset) {
+            offset += entry->rec_len;
+            continue;
+        }
+        
+        if (entry->inode != 0) {
+            // Entry yang valid - hitung sisa ruang setelah entry ini
+            uint16_t actual_size = get_entry_record_len(entry->name_len);
+            available_space = entry->rec_len - actual_size;
+            
+            if (available_space >= new_entry_size) {
+                // Ada ruang cukup setelah entry ini
+                insert_after = entry;
+                insert_offset = offset + actual_size;
+                found_space = true;
+                break;
+            }
+        } else {
+            // Entry kosong - bisa digunakan langsung
+            if (entry->rec_len >= new_entry_size) {
+                insert_after = NULL; // Insert di awal ruang kosong
+                insert_offset = offset;
+                found_space = true;
+                break;
+            }
+        }
+        
+        offset += entry->rec_len;
+    }
+    
+    // 5. Jika tidak ada ruang, return false
+    if (!found_space) {
         return false;
     }
-
-    // kalau sudah sampai sini berarti entry old_name ditemukan—
-    // nanti kita pakai found_block & entry_offset untuk mengganti namanya.
-        // 4. Update name_len dan isi nama baru
-    struct EXT2DirectoryEntry *entry =
-        get_directory_entry(req.buf, entry_offset);
-    uint8_t old_len = entry->name_len;
-    uint8_t new_len = (uint8_t)strlen(new_name);
-
-    if (new_len > old_len) {
-        // kprintf("[rename] nama baru '%s' terlalu panjang (max %u)\n",
-        //         new_name, old_len);
-        return false;
+    
+    // 6. Simpan data entry lama (kecuali nama)
+    uint32_t saved_inode = old_entry->inode;
+    uint8_t saved_file_type = old_entry->file_type;
+    
+    // 7. Buat entry baru di tempat yang ditemukan
+    struct EXT2DirectoryEntry *new_entry = get_directory_entry(req.buf, insert_offset);
+    new_entry->inode = saved_inode;
+    new_entry->name_len = strlen(new_name);
+    new_entry->file_type = saved_file_type;
+    new_entry->rec_len = new_entry_size;
+    
+    // Copy nama baru
+    char *new_name_ptr = get_entry_name(new_entry);
+    memcpy(new_name_ptr, new_name, strlen(new_name));
+    
+    // 8. Update rec_len entry sebelumnya jika perlu
+    if (insert_after != NULL) {
+        uint16_t actual_size = get_entry_record_len(insert_after->name_len);
+        insert_after->rec_len = actual_size;
+        
+        // Update rec_len entry baru untuk menggunakan sisa ruang
+        uint32_t remaining_space = available_space - new_entry_size;
+        new_entry->rec_len = new_entry_size + remaining_space;
     }
-
-    // Set panjang nama baru
-    entry->name_len = new_len;
-    // Salin teks nama baru
-    char *name_ptr = get_entry_name(entry);
-    memcpy(name_ptr, new_name, new_len);
-    // Bersihkan sisa byte jika nama baru lebih pendek
-    for (uint8_t i = new_len; i < old_len; i++) {
-        name_ptr[i] = 0;
-    }
-
-    // 5. Tulis kembali blok directory yang diubah
+    
+    // 9. Hapus entry lama (mark sebagai kosong)
+    old_entry->inode = 0;
+    // rec_len tetap sama untuk menjaga konsistensi struktur
+    
+    // 10. Tulis kembali directory block
     struct BlockBuffer writeBuf = {0};
-    // Copy buffer hasil read_directory ke BlockBuffer
     memcpy(writeBuf.buf, req.buf, BLOCK_SIZE);
-    write_blocks(&writeBuf, found_block, 1);
-
-    // kprintf("[rename] '%s' → '%s' berhasil di inode %u\n",
-    //         old_name, new_name, parent_inode);
-    return true;
+    write_blocks(&writeBuf, parent_node->i_block[0], 1);
+    
+    // 11. Lakukan compaction untuk membersihkan entry kosong
+    compact_directory(parent_inode);
+    
     return true;
 
 }
