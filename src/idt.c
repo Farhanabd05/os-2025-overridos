@@ -6,27 +6,25 @@ struct InterruptDescriptorTable interrupt_descriptor_table = {
 };
 
 void initialize_idt(void) {
-    /*
-     * Iterate all isr_stub_table,
-     * Set all IDT entry with set_interrupt_gate()
-     * with following values:
-     * Vector: i
-     * Handler Address: isr_stub_table[i]
-     * Segment: GDT_KERNEL_CODE_SEGMENT_SELECTOR
-     * Privilege: 0
-     */
+    /* TODO : 
+   * Iterate all isr_stub_table,
+   * Set all IDT entry with set_interrupt_gate()
+   * with following values:
+   * Vector: i
+   * Handler Address: isr_stub_table[i]
+   * Segment: GDT_KERNEL_CODE_SEGMENT_SELECTOR
+   * Privilege: 0
+   */
+    for (int i = 0; i < ISR_STUB_TABLE_LIMIT; i++) {
+        if (i >= 0x30 && i <= 0x3F){
+            set_interrupt_gate(i, isr_stub_table[i], GDT_KERNEL_CODE_SEGMENT_SELECTOR, 3);
+        }
+        else{
+            set_interrupt_gate(i, isr_stub_table[i], GDT_KERNEL_CODE_SEGMENT_SELECTOR, 0);
+        }
+    }
     __asm__ volatile("lidt %0" : : "m"(_idt_idtr));
     __asm__ volatile("sti");
-    for (int i = 0; i < ISR_STUB_TABLE_LIMIT; i++)
-    {
-        uint8_t privilege = 0;
-        // Special case for syscall interrupt
-        if (i == 0x30) {
-            privilege = 3;  // Allow user mode to trigger this interrupt
-        }
-    
-        set_interrupt_gate(i, isr_stub_table[i], GDT_KERNEL_CODE_SEGMENT_SELECTOR, privilege);
-    }
 }
 
 void set_interrupt_gate(

@@ -3,6 +3,8 @@
 #include "header/driver/keyboard.h"
 #include "header/text/framebuffer.h"
 #include "header/filesystem/ext2.h"
+#include "header/process/process.h"
+#include "header/process/scheduler.h"
 
 struct TSSEntry _interrupt_tss_entry = {
     .ss0  = GDT_KERNEL_DATA_SEGMENT_SELECTOR,
@@ -47,6 +49,18 @@ void activate_keyboard_interrupt(void)
     out(PIC1_DATA, in(PIC1_DATA) & ~(1 << IRQ_KEYBOARD));
 }
 
+void activate_timer_interrupt(void) {
+    __asm__ volatile("cli");
+    // Setup how often PIT fire
+    uint32_t pit_timer_counter_to_fire = PIT_TIMER_COUNTER;
+    out(PIT_COMMAND_REGISTER_PIO, PIT_COMMAND_VALUE);
+    out(PIT_CHANNEL_0_DATA_PIO, (uint8_t) (pit_timer_counter_to_fire & 0xFF));
+    out(PIT_CHANNEL_0_DATA_PIO, (uint8_t) ((pit_timer_counter_to_fire >> 8) & 0xFF));
+
+    // Activate the interrupt
+    out(PIC1_DATA, in(PIC1_DATA) & ~(1 << IRQ_TIMER));
+}
+
 void uint32_to_hex(uint32_t value, char *out) {
     const char *hex = "0123456789ABCDEF";
     out[0] = '0';
@@ -68,23 +82,36 @@ void main_interrupt_handler(struct InterruptFrame frame)
     case 0x30:  // ADD THIS CASE
         syscall(frame);
         break;
+    case (PIC1_OFFSET + IRQ_TIMER):
+        if (process_manager_state.active_process_count > 1) {
+            struct Context ctx = {
+                .cpu    = frame.cpu,
+                .eflags = frame.int_stack.eflags,
+                .eip    = frame.int_stack.eip,
+            };
+            scheduler_save_context_to_current_running_pcb(ctx);
+            scheduler_switch_to_next_process();
+        }
+        /* WAJIB: beri tahu PIC bahwa IRQ0 sudah selesai */
+        pic_ack(PIC1_OFFSET + IRQ_TIMER);
+        break;
     case  PAGE_FAULT:
         // Handle page fault
-    uint32_t cr2;
-    __asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
+        uint32_t cr2;
+        __asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
 
-    char msg1[] = "[Page Fault] Virtual address: ";
-    char addr_hex[11];
-    uint32_to_hex(cr2, addr_hex);
+        char msg1[] = "[Page Fault] Virtual address: ";
+        char addr_hex[11];
+        uint32_to_hex(cr2, addr_hex);
 
-    puts(msg1, strlen(msg1), 0xC);
-    puts(addr_hex, strlen(addr_hex), 0xC);
-    puts("\n", 1, 0xC);
+        puts(msg1, strlen(msg1), 0xC);
+        puts(addr_hex, strlen(addr_hex), 0xC);
+        puts("\n", 1, 0xC);
 
-    while (1) __asm__("hlt");
-        __asm__("hlt");
-        break;
-    }
+        while (1) __asm__("hlt");
+            __asm__("hlt");
+            break;
+        }
 }
 
 void set_tss_kernel_current_stack(void) {
@@ -134,3 +161,4 @@ void syscall(struct InterruptFrame frame) {
             break;
     }
 }
+

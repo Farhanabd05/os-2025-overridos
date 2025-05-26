@@ -97,7 +97,7 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
     pcb->context.cpu.segment.fs = seg;
     pcb->context.cpu.segment.gs = seg;
 
-    pcb->context.cpu.stack.esp = 0xC03FFFFC;
+    pcb->context.cpu.stack.esp = (uint32_t)request.buf + request.buffer_size - 4;
     process_manager_state.active_process_count++;
     return PROCESS_CREATE_SUCCESS;
 }
