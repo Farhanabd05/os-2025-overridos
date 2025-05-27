@@ -3,7 +3,7 @@
 #include "../header/filesystem/ext2.h"
 #include "../header/stdlib/string.h"    // untuk strlen()
 #include "../header/text/framebuffer.h"   // untuk puts()
-
+#include "../header/process/process.h" // untuk ProcessControlBlock
 #define READ 0 
 #define READ_DIR 1 
 #define WRITE 2 
@@ -17,11 +17,11 @@
 
 static char path[1024] = "OverridOS@/:";
 static int path_size = 12; // strlen("OverridOS@/:")
-static uint32_t current_dir_inode = 1;
+uint32_t current_dir_inode = 1;
 static char command[MAX_COMMAND_SIZE];
 static int command_size = 0;
 
-void syscall(uint32_t eax, uint32_t ebx, uint32_t ecx, uint32_t edx) {
+void user_syscall(uint32_t eax, uint32_t ebx, uint32_t ecx, uint32_t edx) {
     __asm__ volatile("mov %0, %%ebx" : /* <Empty> */ : "r"(ebx));
     __asm__ volatile("mov %0, %%ecx" : /* <Empty> */ : "r"(ecx));
     __asm__ volatile("mov %0, %%edx" : /* <Empty> */ : "r"(edx));
@@ -31,22 +31,221 @@ void syscall(uint32_t eax, uint32_t ebx, uint32_t ecx, uint32_t edx) {
     __asm__ volatile("int $0x30");
 }
 
+void puts_2(char* val, uint32_t color)
+{
+    user_syscall(6, (uint32_t) val, strlen(val), color);
+}
+
+void puts_2_integer(int number){
+    char buffer[20];
+    int i = 0;
+    do {
+        buffer[i++] = '0' + (number % 10);
+        number /= 10;
+    } while (number != 0);
+
+    buffer[i] = '\0';
+
+    int len = i;
+    for (int j = 0; j < len / 2; j++) {
+        char temp = buffer[j];
+        buffer[j] = buffer[len - j - 1];
+        buffer[len - j - 1] = temp;
+    }
+    puts_2(buffer,0xF);
+}
+
+
+void ps(){
+    struct ProcessControlBlock list_pcb[PROCESS_COUNT_MAX];
+    int countActive = 0;
+    user_syscall(15, (uint32_t)&list_pcb, (uint32_t)&countActive, 0);
+    puts_2("PID   Name    State\n",0xF);
+    puts_2("===================\n",0xF);
+    for(int i=0;i<countActive;i++){
+        puts_2_integer(list_pcb[i].metadata.pid);
+        puts_2("     ",0xF);
+        puts_2(list_pcb[i].metadata.name,0xF);
+        if(list_pcb[i].metadata.cur_state==READY){
+            puts_2("   READY",0xF);
+        }else if(list_pcb[i].metadata.cur_state==RUNNING){
+            puts_2("   RUNNING",0xF);
+        }else{
+            puts_2("   BLOCKED",0xF);
+        }
+        puts_2("\n",0xF);
+    }
+}
+
+void exec(char* filename){
+    
+    puts_2("DEBUG: Starting exec for ", 0x0E);
+    puts_2(filename, 0x0E);
+    puts_2("\n", 0x0E);
+    
+    // 1) Cari file executable di direktori current menggunakan EXT2
+    struct BlockBuffer bls[BLOCK_COUNT] = {0};
+    struct EXT2DriverRequest req = {
+        .buf          = bls,
+        .name         = ".",
+        .name_len     = 1,
+        .parent_inode = current_dir_inode,
+        .buffer_size  = BLOCK_SIZE * BLOCK_COUNT
+    };
+    
+    int32_t retcode = 0;
+    user_syscall(READ_DIR, (uint32_t)&req, (uint32_t)&retcode, 0);
+
+    if (retcode != 0) {
+        puts_2("DEBUG: read_DIR failed with code ", 0x04);
+        puts_2_integer(retcode);
+        puts_2("\n", 0x04);
+        puts_2("Error: ", 0x04);
+        puts_2("Cannot read current directory\n", 0x07);
+        return;
+    }
+    
+    puts_2("DEBUG: Directory read successful\n", 0x0A);
+    
+    // 2) Scan directory entries untuk mencari file
+    uint8_t *dir_buf = bls[0].buf;
+    uint32_t offset = get_dir_first_child_offset(dir_buf);
+    bool found = false;
+    
+    puts_2("DEBUG: Scanning directory entries\n", 0x0A);
+    // buat deklrasi variabel found_entry
+    puts_2("DEBUG: Current directory inode: ", 0x0A);
+    puts_2_integer(current_dir_inode);
+    puts_2("\n", 0x0A);
+    // struct EXT2DirectoryEntry *found_entry = NULL;
+    while (offset < BLOCK_SIZE * BLOCK_COUNT) {
+        struct EXT2DirectoryEntry *entry = get_directory_entry(dir_buf, offset);
+        if (entry->rec_len == 0) break;
+        
+        if (entry->inode != 0 && entry->file_type == EXT2_FT_REG_FILE) {
+            char *entry_name = get_entry_name(entry);
+            puts_2("DEBUG: Found file: ", 0x0A);
+            // Note: entry_name might not be null-terminated, so we print with length
+            for (int i = 0; i < entry->name_len; i++) {
+                char c[2] = {entry_name[i], '\0'};
+                puts_2(c, 0x0A);
+            }
+            puts_2("\n", 0x0A);
+            
+            if (entry->name_len == strlen(filename) && 
+                strncmp(entry_name, filename, entry->name_len) == 0) {
+                puts_2("DEBUG: File found! Inode: ", 0x0A);
+                puts_2_integer(entry->inode);
+                puts_2("\n", 0x0A);
+                found = true;
+                // found_entry = entry; // Simpan entry yang ditemukan
+
+                break;
+            }
+        }
+        offset += entry->rec_len;
+    }
+    
+    if (!found) {
+        puts_2("DEBUG: File not found in directory\n", 0x04);
+        puts_2("Error: ", 0x04);
+        puts_2("File not found\n", 0x07);
+        return;
+    }
+    
+    // 3) Baca file untuk mendapatkan ukuran sebenarnya
+    puts_2("DEBUG: Reading executable file\n", 0x0A);
+    struct BlockBuffer file_buf[BLOCK_COUNT] = {0};
+    struct EXT2DriverRequest file_req = {
+        .buf          = file_buf,
+        .name         = filename,
+        .name_len     = strlen(filename),
+        .parent_inode = current_dir_inode,
+        .buffer_size  = BLOCK_SIZE * BLOCK_COUNT,
+        .is_directory = false
+    };
+    
+    int32_t read_ret = 0;
+    user_syscall(READ, (uint32_t)&file_req, (uint32_t)&read_ret, 0);
+    
+    if (read_ret != 0) {
+        puts_2("DEBUG: File read failed with code ", 0x04);
+        puts_2_integer(read_ret);
+        puts_2("\n", 0x04);
+        puts_2("Error: ", 0x04);
+        puts_2("Cannot read executable file\n", 0x07);
+        return;
+    }
+    
+    puts_2("DEBUG: File read successful, size: ", 0x0A);
+    puts_2_integer(file_req.buffer_size);
+    puts_2(" bytes\n", 0x0A);
+    
+    // Debug: Print first few bytes of the file to verify it's an ELF
+    puts_2("DEBUG: First 16 bytes of file: ", 0x0A);
+    for (int i = 0; i < 16 && i < BLOCK_SIZE; i++) {
+        char hex[4];
+        uint8_t byte = file_buf[0].buf[i];
+        hex[0] = "0123456789ABCDEF"[byte >> 4];
+        hex[1] = "0123456789ABCDEF"[byte & 0xF];
+        hex[2] = ' ';
+        hex[3] = '\0';
+        puts_2(hex, 0x0A);
+    }
+    puts_2("\n", 0x0A);
+    
+    // 4) Siapkan request untuk syscall exec (syscall 13)
+    puts_2("DEBUG: Preparing exec syscall\n", 0x0A);
+    struct EXT2DriverRequest exec_req = {
+        .buf          = file_buf,
+        .name         = filename,
+        .name_len     = strlen(filename),
+        .parent_inode = current_dir_inode,
+        .buffer_size  = BLOCK_SIZE * BLOCK_COUNT,
+        .is_directory = false
+    };
+    
+    puts_2("DEBUG: Calling exec syscall (13)\n", 0x0E);
+    uint32_t exec_retcode = -1;
+    user_syscall(13, (uint32_t)&exec_req, (uint32_t)&exec_retcode, 0);
+    
+    puts_2("DEBUG: Exec syscall returned code ", 0x0E);
+    puts_2_integer(exec_retcode);
+    puts_2("\n", 0x0E);
+    
+    // 5) Handle return codes
+    if (exec_retcode == 1) {
+        puts_2("Error: Number of active process is maximum\n", 0x07);
+    } else if (exec_retcode == 2) {
+        puts_2("Error: virtual address entrypoint is not valid\n", 0x07);
+    } else if (exec_retcode == 3) {
+        puts_2("Error: Memory available is not enough\n", 0x07);
+    } else if (exec_retcode == 0) {
+        puts_2("Process has been created and active\n", 0x07);
+    } else {
+        puts_2("Error: Unknown error occurred (code ", 0x07);
+        puts_2_integer(exec_retcode);
+        puts_2(")\n", 0x07);
+    }
+}
+
+// ...existing code...
 void get_command() {
     command_size = 0;
     while(true) {
         char c;
-        syscall(GET, (uint32_t) &c, 0, 0);
+        user_syscall(GET, (uint32_t) &c, 0, 0);
         if (c) {
             if (c == '\n' || command_size + 1 >= MAX_COMMAND_SIZE){
-                syscall(PUTS, (uint32_t) "\n", 1, 0xF);
+                user_syscall(PUTS, (uint32_t) "\n", 1, 0xF);
                 break;
             }
             if (c == '\b') {
                 if (command_size == 0) continue;
-                syscall(PUTS, (uint32_t) "\b", 1, 0xF);
+                user_syscall(PUTS, (uint32_t) "\b", 1, 0xF);
                 command_size--;
             } else {
-                syscall(PUTS, (uint32_t) &c, 1, 0xF);
+                user_syscall(PUTS, (uint32_t) &c, 1, 0xF);
                 command[command_size++] = c;
             }
         }
@@ -88,9 +287,9 @@ void change_directory() {
             .name = "."
         };
         int32_t dir_result;
-        syscall(READ_DIR, (uint32_t)&dir_req, (uint32_t)&dir_result, 0);
+        user_syscall(READ_DIR, (uint32_t)&dir_req, (uint32_t)&dir_result, 0);
         if (dir_result != 0) {
-            syscall(PUTS, (uint32_t)"[cd] Failed to read directory\n", 30, 0xC);
+            user_syscall(PUTS, (uint32_t)"[cd] Failed to read directory\n", 30, 0xC);
             return;
         }
         uint8_t *dir_buf = bl[0].buf;
@@ -109,7 +308,7 @@ void change_directory() {
             offset += entry->rec_len;
         }
         if (!parent_entry || parent_entry->inode == 0 || parent_entry->inode == current_dir_inode) {
-            syscall(PUTS, (uint32_t)"Already at root\n", 16, 0xC);
+            user_syscall(PUTS, (uint32_t)"Already at root\n", 16, 0xC);
             return;
         }
         
@@ -141,12 +340,12 @@ void change_directory() {
     }
 
     // Untuk cd ke direktori lain
-    syscall(READ_DIR, (uint32_t)&req, (uint32_t)&result, 0);
+    user_syscall(READ_DIR, (uint32_t)&req, (uint32_t)&result, 0);
     uint8_t *dir_buf = bl[0].buf;
     struct EXT2DirectoryEntry *entry = get_directory_entry(dir_buf, 0);
 
     if (!entry || entry->inode == 0 || result != 0) {
-        syscall(PUTS, (uint32_t)"Directory not found\n", 20, 0xC);
+        user_syscall(PUTS, (uint32_t)"Directory not found\n", 20, 0xC);
         return;
     }
 
@@ -179,19 +378,19 @@ static void do_mkdir(const char *dirname) {
         .is_directory  = true
     };
 
-    // Panggil syscall WRITE untuk buat direktori
+    // Panggil user_syscall WRITE untuk buat direktori
     int32_t retcode = 0;
-    syscall(WRITE, (uint32_t)&req, (uint32_t)&retcode, 0);
+    user_syscall(WRITE, (uint32_t)&req, (uint32_t)&retcode, 0);
 
     // Tampilkan hasilnya
     if (retcode == 0) {
-        // syscall(PUTS, (uint32_t)"[mkdir] OK\n", 10, 0xF);
+        // user_syscall(PUTS, (uint32_t)"[mkdir] OK\n", 10, 0xF);
     } else if (retcode == 1) {
-        syscall(PUTS, (uint32_t)"[mkdir] Entry dengan nama sudah ada\n", 36, 0xC);
+        user_syscall(PUTS, (uint32_t)"[mkdir] Entry dengan nama sudah ada\n", 36, 0xC);
     } else if (retcode == 2) {
-        syscall(PUTS, (uint32_t)"[mkdir] Parent folder tidak dapat dibaca / invalid\n", 50, 0xC);
+        user_syscall(PUTS, (uint32_t)"[mkdir] Parent folder tidak dapat dibaca / invalid\n", 50, 0xC);
     } else {
-        syscall(PUTS, (uint32_t)"[mkdir] Error selain kategori diatas\n", 38, 0xC);
+        user_syscall(PUTS, (uint32_t)"[mkdir] Error selain kategori diatas\n", 38, 0xC);
     }
 }
 
@@ -200,12 +399,12 @@ static void do_cp(const char *src, const char *dst) {
     // nanti kita isi logika copy-nya
     void *src_buf = (void*)src;
     if (src_buf == NULL) {
-        syscall(PUTS, (uint32_t)"[cp] src_buf NULL\n", 19, red);
+        user_syscall(PUTS, (uint32_t)"[cp] src_buf NULL\n", 19, red);
         return;
     }
     void *dst_buf = (void*)dst;
     if (dst_buf == NULL) {
-        syscall(PUTS, (uint32_t)"[cp] dst_buf NULL\n", 19, red);
+        user_syscall(PUTS, (uint32_t)"[cp] dst_buf NULL\n", 19, red);
         return;
     }
         // 1) siapkan buffer untuk baca (BLOCK_COUNT sudah didefinisikan)
@@ -221,13 +420,13 @@ static void do_cp(const char *src, const char *dst) {
         .is_directory  = false
     };
 
-    // 3) panggil syscall READ
+    // 3) panggil user_syscall READ
     int32_t rret = 0;
-    syscall(READ, (uint32_t)&req, (uint32_t)&rret, 0);
+    user_syscall(READ, (uint32_t)&req, (uint32_t)&rret, 0);
 
     // 4) laporkan hasilnya
     if (rret != 0) {
-        syscall(PUTS, (uint32_t)"[cp] READ ERR\n", 14, red);
+        user_syscall(PUTS, (uint32_t)"[cp] READ ERR\n", 14, red);
         return;
     }
 
@@ -241,19 +440,38 @@ static void do_cp(const char *src, const char *dst) {
         .is_directory  = false
     };
     int32_t wret = 0;
-    syscall(WRITE, (uint32_t)&wreq, (uint32_t)&wret, 0);
+    user_syscall(WRITE, (uint32_t)&wreq, (uint32_t)&wret, 0);
 
     // 6) laporkan hasil WRITE
     if (wret == 0) {
-        syscall(PUTS, (uint32_t)"[cp] OK\n", 8, 0xF);
+        user_syscall(PUTS, (uint32_t)"[cp] OK\n", 8, 0xF);
     } else if (wret == 1) {
-        syscall(PUTS, (uint32_t)"[ok] Entry dengan nama sudah ada\n", 36, 0xC);
+        user_syscall(PUTS, (uint32_t)"[ok] Entry dengan nama sudah ada\n", 36, 0xC);
     } else if (wret == 2) {
-        syscall(PUTS, (uint32_t)"[ok] Parent folder tidak dapat dibaca / invalid\n", 50, 0xC);
+        user_syscall(PUTS, (uint32_t)"[ok] Parent folder tidak dapat dibaca / invalid\n", 50, 0xC);
     } else {
-        syscall(PUTS, (uint32_t)"[ok] Error selain kategori diatas\n", 38, 0xC);
+        user_syscall(PUTS, (uint32_t)"[ok] Error selain kategori diatas\n", 38, 0xC);
     }
 
+}
+
+void kill(char* pidStr){
+    int pid = string_to_int(pidStr);
+    struct ProcessControlBlock list_pcb[PROCESS_COUNT_MAX];
+    int countActive = 0;
+    user_syscall(15,(uint32_t)&list_pcb,(uint32_t)&countActive,0);
+    
+    for(int i=0;i<PROCESS_COUNT_MAX;i++){
+        if(list_pcb[i].metadata.pid==(uint32_t)pid){
+            if(list_pcb[i].metadata.active){
+                user_syscall(14,pid,0,0);
+                puts_2("Process Destroy Successful\n\n",0x07);
+                return;
+            }
+        }
+    }
+    puts_2("Error: ",0x04);
+    puts_2("No such Process with Match PID\n\n",0x07);
 }
 
 // stub untuk perintah rm
@@ -271,19 +489,19 @@ static void do_rm(const char *name) {
     };
 
     int32_t retcode = 0;
-    // Panggil syscall DELETE
-    syscall(DELETE, (uint32_t)&req, (uint32_t)&retcode, 0);
+    // Panggil user_syscall DELETE
+    user_syscall(DELETE, (uint32_t)&req, (uint32_t)&retcode, 0);
 
     // Tampilkan hasilnya
     if (retcode != 0) {
-        syscall(PUTS, (uint32_t)"[rm] ERR\n", 9, red);
+        user_syscall(PUTS, (uint32_t)"[rm] ERR\n", 9, red);
     }
 }
 
 static void do_find(const char *target) {
     void *target_buf = (void*)target;
     if (target_buf == NULL) {
-        syscall(PUTS, (uint32_t)"[find] target_buf NULL\n", 22, red);
+        user_syscall(PUTS, (uint32_t)"[find] target_buf NULL\n", 22, red);
         return;
     }
     // 1) Baca semua entry di direktori current_dir_inode
@@ -296,9 +514,9 @@ static void do_find(const char *target) {
         .buffer_size  = BLOCK_SIZE * BLOCK_COUNT
     };
     int32_t rc = 0;
-    syscall(READ_DIR, (uint32_t)&req, (uint32_t)&rc, 0);
+    user_syscall(READ_DIR, (uint32_t)&req, (uint32_t)&rc, 0);
     if (rc != 0) {
-        syscall(PUTS, (uint32_t)"[find] READ_DIR ERR\n", 21, red);
+        user_syscall(PUTS, (uint32_t)"[find] READ_DIR ERR\n", 21, red);
         return;
     }
 
@@ -319,15 +537,15 @@ static void do_find(const char *target) {
             if (len == strlen(target) &&
                 strncmp(name, target, len) == 0)
             {
-                syscall(PUTS, (uint32_t)name, len, 0xF);
-                syscall(PUTS, (uint32_t)"\n", 1, 0xF);
+                user_syscall(PUTS, (uint32_t)name, len, 0xF);
+                user_syscall(PUTS, (uint32_t)"\n", 1, 0xF);
                 found = true;
             }
         }
         offset += e->rec_len;
     }
     if (!found) {
-        syscall(PUTS, (uint32_t)"[find] not found\n", 17, red);
+        user_syscall(PUTS, (uint32_t)"[find] not found\n", 17, red);
     }
 }
 
@@ -342,7 +560,7 @@ static bool is_directory(const char *name) {
         .buffer_size  = BLOCK_SIZE * BLOCK_COUNT
     };
     int32_t retcode = 0;
-    syscall(READ_DIR, (uint32_t)&req, (uint32_t)&retcode, 0);
+    user_syscall(READ_DIR, (uint32_t)&req, (uint32_t)&retcode, 0);
     return (retcode == 0);
 }
 
@@ -357,7 +575,7 @@ static bool is_file(const char *name) {
         .buffer_size  = sizeof(buf)
     };
     int32_t retcode = 0;
-    syscall(READ, (uint32_t)&req, (uint32_t)&retcode, 0);
+    user_syscall(READ, (uint32_t)&req, (uint32_t)&retcode, 0);
     return (retcode == 0);
 }
 
@@ -365,12 +583,12 @@ static void do_mv(const char *src, const char *dst) {
     // nanti kita isi logika move-nya
     void *src_buf = (void*)src;
     if (src_buf == NULL) {
-        syscall(PUTS, (uint32_t)"[cp] src_buf NULL\n", 18, red);
+        user_syscall(PUTS, (uint32_t)"[cp] src_buf NULL\n", 18, red);
         return;
     }
     void *dst_buf = (void*)dst;
     if (dst_buf == NULL) {
-        syscall(PUTS, (uint32_t)"[cp] dst_buf NULL\n", 18, red);
+        user_syscall(PUTS, (uint32_t)"[cp] dst_buf NULL\n", 18, red);
         return;
     }
     if (is_directory(src)) {
@@ -378,17 +596,17 @@ static void do_mv(const char *src, const char *dst) {
             // Jika keduanya direktori, kita bisa langsung rename
             // rename src ke dst
             if (!ext2_move_dir(current_dir_inode, src, dst)) {
-                syscall(PUTS, (uint32_t)"[mv] move_dir failed\n", 23, 0xC);
+                user_syscall(PUTS, (uint32_t)"[mv] move_dir failed\n", 23, 0xC);
             } else {
-                syscall(PUTS, (uint32_t)"[mv] move_dir succeeded\n", 25, 0xA);
+                user_syscall(PUTS, (uint32_t)"[mv] move_dir succeeded\n", 25, 0xA);
             }
             return;
         }
         else {
             if (!ext2_rename_dir(current_dir_inode, src, dst)) {
-                syscall(PUTS, (uint32_t)"[mv] rename_dir failed\n", 23, 0xC);
+                user_syscall(PUTS, (uint32_t)"[mv] rename_dir failed\n", 23, 0xC);
             } else {
-                syscall(PUTS, (uint32_t)"[mv] rename_dir succeeded\n", 25, 0xA);
+                user_syscall(PUTS, (uint32_t)"[mv] rename_dir succeeded\n", 25, 0xA);
             }
         }
         return;
@@ -409,15 +627,15 @@ static void do_mv(const char *src, const char *dst) {
                 .buffer_size  = BLOCK_SIZE * BLOCK_COUNT
             };
             int32_t dir_ret = 0;
-            syscall(READ_DIR, (uint32_t)&req, (uint32_t)&dir_ret, 0);
+            user_syscall(READ_DIR, (uint32_t)&req, (uint32_t)&dir_ret, 0);
             if (dir_ret != 0) {
-                syscall(PUTS, (uint32_t)"[mv] READ_DIR error\n", 21, red);
+                user_syscall(PUTS, (uint32_t)"[mv] READ_DIR error\n", 21, red);
                 return;
             }
             // ambil inode dari direktori dst
             struct EXT2DirectoryEntry *entry = get_directory_entry(bls, 0);
             if (!entry || entry->inode == 0) {
-                syscall(PUTS, (uint32_t)"[mv] dst directory not found\n", 29, red);
+                user_syscall(PUTS, (uint32_t)"[mv] dst directory not found\n", 29, red);
                 return;
             }
             uint32_t dst_inode = entry->inode;
@@ -435,13 +653,13 @@ static void do_mv(const char *src, const char *dst) {
                 .is_directory  = false
             };
 
-            // 3) panggil syscall READ
+            // 3) panggil user_syscall READ
             int32_t rret = 0;
-            syscall(READ, (uint32_t)&read_req, (uint32_t)&rret, 0);
+            user_syscall(READ, (uint32_t)&read_req, (uint32_t)&rret, 0);
 
             // 4) laporkan hasilnya
             if (rret != 0) {
-                syscall(PUTS, (uint32_t)"[cp] READ ERR\n", 14, red);
+                user_syscall(PUTS, (uint32_t)"[cp] READ ERR\n", 14, red);
                 return;
             }
 
@@ -455,17 +673,17 @@ static void do_mv(const char *src, const char *dst) {
                 .is_directory  = false
             };
             int32_t wret = 0;
-            syscall(WRITE, (uint32_t)&wreq, (uint32_t)&wret, 0);
+            user_syscall(WRITE, (uint32_t)&wreq, (uint32_t)&wret, 0);
 
             // 6) laporkan hasil WRITE
             if (wret == 0) {
-                syscall(PUTS, (uint32_t)"[mkdir] OK\n", 10, 0xF);
+                user_syscall(PUTS, (uint32_t)"[mkdir] OK\n", 10, 0xF);
             } else if (wret == 1) {
-                syscall(PUTS, (uint32_t)"[mv] Entry dengan nama sudah ada\n", 36, 0xC);
+                user_syscall(PUTS, (uint32_t)"[mv] Entry dengan nama sudah ada\n", 36, 0xC);
             } else if (wret == 2) {
-                syscall(PUTS, (uint32_t)"[mv] Parent folder tidak dapat dibaca / invalid\n", 50, 0xC);
+                user_syscall(PUTS, (uint32_t)"[mv] Parent folder tidak dapat dibaca / invalid\n", 50, 0xC);
             } else {
-                syscall(PUTS, (uint32_t)"[mv] Error selain kategori diatas\n", 38, 0xC);
+                user_syscall(PUTS, (uint32_t)"[mv] Error selain kategori diatas\n", 38, 0xC);
             }
 
             do_rm(src); // hapus file src setelah copy
@@ -479,7 +697,7 @@ static void do_mv(const char *src, const char *dst) {
 
 void run_command() {
     if (strncmp(command, "clear", 5) == 0) {
-        syscall(CLEAR, 0, 0, 0);
+        user_syscall(CLEAR, 0, 0, 0);
     } else if (strncmp(command, "ls", 2) == 0) {
         // 1) siapkan buffer dan request untuk READ_DIR
         struct BlockBuffer bls[BLOCK_COUNT] = {0};
@@ -491,11 +709,11 @@ void run_command() {
             .buffer_size  = BLOCK_SIZE * BLOCK_COUNT
         };
         int32_t retcode = 0;
-        // 2) panggil syscall untuk baca direktori
-        syscall(READ_DIR, (uint32_t)&req, (uint32_t)&retcode, 0);
+        // 2) panggil user_syscall untuk baca direktori
+        user_syscall(READ_DIR, (uint32_t)&req, (uint32_t)&retcode, 0);
         if (retcode != 0) {
             // kalau gagal, hentikan dan laporkan
-            syscall(PUTS, (uint32_t)"[ls] READ_DIR ERR\n", 18, red);
+            user_syscall(PUTS, (uint32_t)"[ls] READ_DIR ERR\n", 18, red);
             return;
         }
 
@@ -513,8 +731,8 @@ void run_command() {
                 break;
             }
             if (entry->inode != 0) {
-                syscall(PUTS, (uint32_t)get_entry_name(entry), entry->name_len, 0xF);
-                syscall(PUTS, (uint32_t)"\n", 1, 0xF);
+                user_syscall(PUTS, (uint32_t)get_entry_name(entry), entry->name_len, 0xF);
+                user_syscall(PUTS, (uint32_t)"\n", 1, 0xF);
             }
             offset += entry->rec_len;
         }
@@ -534,19 +752,19 @@ void run_command() {
         };
         int32_t ret = 0;
 
-        // 3) panggil syscall READ
-        syscall(READ,(uint32_t)&req,(uint32_t)&ret, 0);
+        // 3) panggil user_syscall READ
+        user_syscall(READ,(uint32_t)&req,(uint32_t)&ret, 0);
 
         // 4) jika error, laporkan
         if (ret != 0) {
-            syscall(PUTS, (uint32_t)"[cat] READ ERR\n", 16, red);
+            user_syscall(PUTS, (uint32_t)"[cat] READ ERR\n", 16, red);
             return;
         }
 
         // 5) cetak kontennya (data.buf sudah di–zero, jadi strlen mengukur panjang sebenarnya)
         uint32_t len = strlen((char*)data.buf);
         if (len > 0) {
-            syscall(PUTS,(uint32_t)data.buf,len,0xF);
+            user_syscall(PUTS,(uint32_t)data.buf,len,0xF);
         }
     }  else if (strncmp(command, "mkdir ", 6) == 0) {
         char *dirname = command + 6;
@@ -555,7 +773,7 @@ void run_command() {
         // parse argumen: cp SRC DST
         char *space = strrchr(command + 3, ' ');
         if (!space) {
-            syscall(PUTS, (uint32_t)"usage: cp SOURCE DEST\n", 21, red);
+            user_syscall(PUTS, (uint32_t)"usage: cp SOURCE DEST\n", 21, red);
         } else {
             *space = '\0';
             const char *src = command + 3;
@@ -566,7 +784,7 @@ void run_command() {
         // parse argumen: rm FILE
         const char *name = command + 3;
         if (*name == '\0') {
-            syscall(PUTS, (uint32_t)"usage: rm FILE\n", 16, red);
+            user_syscall(PUTS, (uint32_t)"usage: rm FILE\n", 16, red);
         } else {
             do_rm(name);
         }
@@ -593,8 +811,8 @@ void run_command() {
         }
         
         if (space_count != 2) {
-            syscall(PUTS, (uint32_t)"Error: mv requires exactly 2 arguments\n", 39, red);
-            syscall(PUTS, (uint32_t)"usage: mv SOURCE DEST\n", 22, red);
+            user_syscall(PUTS, (uint32_t)"Error: mv requires exactly 2 arguments\n", 39, red);
+            user_syscall(PUTS, (uint32_t)"usage: mv SOURCE DEST\n", 22, red);
             return;
         }
         
@@ -608,7 +826,7 @@ void run_command() {
     } else if (strncmp(command, "find ", 5) == 0) {
         const char *name = command + 5;
         if (*name == '\0') {
-            syscall(PUTS, (uint32_t)"usage: find NAME EMPTY\n", 18, red);
+            user_syscall(PUTS, (uint32_t)"usage: find NAME EMPTY\n", 18, red);
         } else {
             do_find(name);
         }
@@ -619,23 +837,44 @@ void run_command() {
         // buang spasi depan
         while (*target == ' ') target++;
         if (is_directory(target)) {
-            syscall(PUTS, (uint32_t)"[stat] directory\n", 17, white);
+            user_syscall(PUTS, (uint32_t)"[stat] directory\n", 17, white);
         } else if (is_file(target)) {
-            syscall(PUTS, (uint32_t)"[stat] file\n", 12, white);
+            user_syscall(PUTS, (uint32_t)"[stat] file\n", 12, white);
         } else {
-            syscall(PUTS, (uint32_t)"[stat] not found\n", 17, red);
+            user_syscall(PUTS, (uint32_t)"[stat] not found\n", 17, red);
         }
-    } else {
-        syscall(PUTS, (uint32_t) "Command not found\n", 18, red);
+    } else if (strncmp(command, "exec ",5 ) == 0) {
+        exec(command + 5);
+    } else if (strncmp(command, "kill ", 5) == 0) {
+        kill(command + 5);
+    }  else if (strncmp(command, "ps", 2) == 0) {
+        ps();
+    } else if (strncmp(command, "help", 4) == 0) {
+        user_syscall(PUTS, (uint32_t)"Available commands:\n", 20, light_cyan);
+        user_syscall(PUTS, (uint32_t)"clear - Clear the screen\n", 25, light_cyan);
+        user_syscall(PUTS, (uint32_t)"ls - List files in current directory\n", 38, light_cyan);
+        user_syscall(PUTS, (uint32_t)"cat <file> - Display file content\n", 34, light_cyan);
+        user_syscall(PUTS, (uint32_t)"mkdir <dir> - Create a new directory\n", 38, light_cyan);
+        user_syscall(PUTS, (uint32_t)"cp <src> <dst> - Copy file or directory\n", 40, light_cyan);
+        user_syscall(PUTS, (uint32_t)"rm <file> - Remove a file\n", 27, light_cyan);
+        user_syscall(PUTS, (uint32_t)"mv <src> <dst> - Move or rename file/directory\n", 47, light_cyan);
+        user_syscall(PUTS, (uint32_t)"find <name> - Find files/directories by name\n", 44, light_cyan);
+        user_syscall(PUTS, (uint32_t)"cd <dir> - Change current directory\n", 37, light_cyan);
+        user_syscall(PUTS, (uint32_t)"stat <name> - Show type of file or directory\n", 45, light_cyan);
+        user_syscall(PUTS, (uint32_t)"exec <file> - Execute a program file\n", 37, light_cyan);
+        user_syscall(PUTS, (uint32_t)"kill <pid> - Terminate a process by PID\n", 40, light_cyan);
+    }
+    else {
+        user_syscall(PUTS, (uint32_t) "Command not found\n", 18, red);
     }
 }
 
 
 
 int main(void) {
-    syscall(KEYBOARD, 0, 0, 0);
-    { struct BlockBuffer write_buf[BLOCK_COUNT] = {0}; const char *msg = "Hello from Ext2 FS!\n"; memcpy(write_buf[0].buf, msg, strlen(msg)); struct EXT2DriverRequest wr_req = { .buf = write_buf, .name = "hello.txt", .name_len = strlen("hello.txt"), .parent_inode = current_dir_inode, .buffer_size = strlen(msg), }; int32_t wret; syscall(WRITE, (uint32_t)&wr_req, (uint32_t)&wret, 0); }
-    { struct BlockBuffer write_buf[BLOCK_COUNT] = {0}; const char *msg = "Hello from\n babimo!\n"; memcpy(write_buf[0].buf, msg, strlen(msg)); struct EXT2DriverRequest wr_req = { .buf = write_buf, .name = "babimo", .name_len = strlen("babimo"), .parent_inode = current_dir_inode, .buffer_size = strlen(msg), }; int32_t wret; syscall(WRITE, (uint32_t)&wr_req, (uint32_t)&wret, 0); }
+    user_syscall(KEYBOARD, 0, 0, 0);
+    { struct BlockBuffer write_buf[BLOCK_COUNT] = {0}; const char *msg = "Hello from Ext2 FS!\n"; memcpy(write_buf[0].buf, msg, strlen(msg)); struct EXT2DriverRequest wr_req = { .buf = write_buf, .name = "hello.txt", .name_len = strlen("hello.txt"), .parent_inode = current_dir_inode, .buffer_size = strlen(msg), }; int32_t wret; user_syscall(WRITE, (uint32_t)&wr_req, (uint32_t)&wret, 0); }
+    { struct BlockBuffer write_buf[BLOCK_COUNT] = {0}; const char *msg = "Hello from\n babimo!\n"; memcpy(write_buf[0].buf, msg, strlen(msg)); struct EXT2DriverRequest wr_req = { .buf = write_buf, .name = "babimo", .name_len = strlen("babimo"), .parent_inode = current_dir_inode, .buffer_size = strlen(msg), }; int32_t wret; user_syscall(WRITE, (uint32_t)&wr_req, (uint32_t)&wret, 0); }
 
     do_mkdir("testdir");
     do_mkdir("testdir2");
@@ -648,15 +887,15 @@ int main(void) {
         .buffer_size  = BLOCK_SIZE * BLOCK_COUNT
     };
     int32_t retcode = 0;
-    syscall(READ_DIR, (uint32_t)&req, (uint32_t)&retcode, 0);
+    user_syscall(READ_DIR, (uint32_t)&req, (uint32_t)&retcode, 0);
     if (retcode != 0) {
-        syscall(PUTS, (uint32_t)"[init] READ_DIR testdir ERR\n", 28, red);
+        user_syscall(PUTS, (uint32_t)"[init] READ_DIR testdir ERR\n", 28, red);
         return -1;
     }
     uint8_t *dir_buf = bls[0].buf;
     struct EXT2DirectoryEntry *entry = get_directory_entry(dir_buf, 0);
     if (!entry || entry->inode == 0) {
-        syscall(PUTS, (uint32_t)"[init] testdir not found\n", 26, red);
+        user_syscall(PUTS, (uint32_t)"[init] testdir not found\n", 26, red);
         return -1;
     }
     for (int i = 0; i < 2; i++) {
@@ -674,13 +913,13 @@ int main(void) {
             .buffer_size  = strlen(msg),
         };
         int32_t wret;
-        syscall(WRITE, (uint32_t)&wr_req, (uint32_t)&wret, 0);
+        user_syscall(WRITE, (uint32_t)&wr_req, (uint32_t)&wret, 0);
     }
     current_dir_inode = entry->inode;
     do_mkdir("testdir3");
     current_dir_inode = 1; // kembali ke root
     while (true) {
-        syscall(PUTS, (uint32_t) path, path_size, light_cyan);
+        user_syscall(PUTS, (uint32_t) path, path_size, light_cyan);
         get_command();
         run_command();
     }

@@ -123,6 +123,11 @@ void set_tss_kernel_current_stack(void) {
 }
 
 
+uint8_t cmos_read(uint8_t reg) {
+    out(CMOS_ADDRESS_PORT, reg);
+    return in(CMOS_DATA_PORT);
+}
+
 void syscall(struct InterruptFrame frame) {
     switch (frame.cpu.general.eax) {
         case 0:{
@@ -159,6 +164,29 @@ void syscall(struct InterruptFrame frame) {
             // clear screen
             framebuffer_clear();
             break;
+        case 13:
+            // Create New Process
+            *(uint32_t*)frame.cpu.general.ecx = process_create_user_process(*(struct EXT2DriverRequest*) frame.cpu.general.ebx);
+            break;
+        case 14:
+            // Destroy Process
+            process_destroy(frame.cpu.general.ebx);
+            break;
+        case 15:
+            // Get List Active PCB
+            getActivePCB((struct ProcessControlBlock*)frame.cpu.general.ebx,(int*)frame.cpu.general.ecx);
+            break;
+        case 16:
+            // Read CMOS Clock
+            *((uint8_t*)frame.cpu.general.ebx+0) = cmos_read(0x04);
+            *((uint8_t*)frame.cpu.general.ebx+1) = cmos_read(0x02);
+            *((uint8_t*)frame.cpu.general.ebx+2) = cmos_read(0x00);
+            break;
+        case 23:
+            // Write Framebuffer without inserting to buffer terminal
+            for(int i=0;i<9;i++){
+                write_exact_loc(23,70+i,*((char*)frame.cpu.general.ebx+i),0xF,0);
+            }
     }
 }
 

@@ -303,7 +303,7 @@ int8_t read_directory(struct EXT2DriverRequest *prequest) {
     uint32_t blocks = parent_node->i_blocks;
     for (uint32_t bi = 0; bi < blocks && !found; bi++) {
         uint32_t block_id = parent_node->i_block[bi];
-        if (block_id == 0) break;
+        if (block_id == 0) continue;
         struct BlockBuffer dirBuf;
         read_blocks(&dirBuf, block_id, 1);
         uint32_t offset = 0;
@@ -378,7 +378,7 @@ int8_t read(struct EXT2DriverRequest request) {
     
     for (uint32_t bi = 0; bi < blocks && !found; bi++) {
         uint32_t block_id = parent_node->i_block[bi];
-        if (block_id == 0) break;
+        if (block_id == 0) continue;
         struct BlockBuffer dirBuf;
         read_blocks(&dirBuf, block_id, 1);
         uint32_t offset = 0;
@@ -426,7 +426,7 @@ int8_t read(struct EXT2DriverRequest request) {
     // Copy direct blocks
     for (uint32_t i = 0; i < 12 && to_read > 0; i++) {
         uint32_t block_id = file_node->i_block[i];
-        if (block_id == 0) break;
+        if (block_id == 0) continue;
         struct BlockBuffer dataBuf;
         read_blocks(&dataBuf, block_id, 1);
         uint32_t copy_len = (to_read > BLOCK_SIZE) ? BLOCK_SIZE : to_read;
@@ -442,7 +442,7 @@ int8_t read(struct EXT2DriverRequest request) {
         uint32_t *ind_ptrs = (uint32_t *)indBuf.buf;
         for (uint32_t j = 0; j < BLOCK_SIZE/4 && to_read > 0; j++) {
             uint32_t block_id = ind_ptrs[j];
-            if (block_id == 0) break;
+            if (block_id == 0) continue;
             struct BlockBuffer dataBuf;
             read_blocks(&dataBuf, block_id, 1);
             uint32_t copy_len = (to_read > BLOCK_SIZE) ? BLOCK_SIZE : to_read;
@@ -465,7 +465,7 @@ int8_t read(struct EXT2DriverRequest request) {
             uint32_t *ind_ptrs = (uint32_t *)indBuf.buf;
             for (uint32_t l = 0; l < BLOCK_SIZE/4 && to_read > 0; l++) {
                 uint32_t block_id = ind_ptrs[l];
-                if (block_id == 0) break;
+                if (block_id == 0) continue;
                 struct BlockBuffer dataBuf;
                 read_blocks(&dataBuf, block_id, 1);
                 uint32_t copy_len = (to_read > BLOCK_SIZE) ? BLOCK_SIZE : to_read;

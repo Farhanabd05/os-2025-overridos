@@ -75,6 +75,8 @@
 
 #define PIT_CHANNEL_0_DATA_PIO 0x40
 
+#define CMOS_ADDRESS_PORT 0x70
+#define CMOS_DATA_PORT 0x71
 /**
  * CPURegister, store CPU registers values.
  *

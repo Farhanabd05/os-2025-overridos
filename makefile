@@ -32,7 +32,7 @@ ISOFLAGS       = -R -b boot/grub/grub1 -no-emul-boot -boot-load-size 4 -A os -in
 # Targets
 .PHONY: all clean build iso run
 
-all: clean disk insert-shell run 
+all: clean disk insert-shell insert-clock run 
 
 # Create directories for object files
 $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
@@ -62,7 +62,7 @@ iso: kernel
 	@rm -r $(BUILD_DIR)/iso/
 
 # Build everything
-build: clean disk insert-shell iso
+build: clean disk insert-shell insert-clock iso
 
 # Run in QEMU
 run: build
@@ -106,3 +106,21 @@ user-shell:
 insert-shell: inserter user-shell
 	@echo Inserting shell into root directory... 
 	@cd $(BUILD_DIR); ./inserter shell 1 $(DISK_NAME).bin
+
+clock:
+	@$(ASM) $(ASMFLAGS) $(SRC_DIR)/user/crt0.s -o crt0.o
+	@$(CC)  $(CFLAGS) -fno-pie $(SRC_DIR)/clock.c -o clock.o
+	@$(CC)  $(CFLAGS) -fno-pie $(SRC_DIR)/portio.c -o portio.o
+	@$(CC)  $(CFLAGS) -fno-pie $(SRC_DIR)/stdlib/string.c -o string.o
+	@$(LINKER) -T $(SRC_DIR)/user/user-linker.ld -melf_i386 --oformat=binary \
+        crt0.o clock.o portio.o string.o -o $(BUILD_DIR)/clock
+	@echo Linking object clock object files and generate flat binary...
+	@$(LINKER) -T $(SRC_DIR)/user/user-linker.ld -melf_i386 --oformat=elf32-i386 \
+        crt0.o clock.o portio.o string.o -o $(BUILD_DIR)/clock_elf
+	@echo Linking object clock object files and generate ELF32 for debugging...
+	@size --target=binary $(BUILD_DIR)/clock
+	@rm -f *.o
+
+insert-clock: inserter clock
+	@echo Inserting clock into root directory...
+	@cd $(BUILD_DIR); ./inserter clock 1 $(DISK_NAME).bin

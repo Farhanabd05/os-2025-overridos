@@ -57,14 +57,7 @@ void flush_single_tlb(void *virtual_addr) {
 // TODO: Implement
 bool paging_allocate_check(uint32_t amount) {
     // TODO: Check whether requested amount is available
-    uint32_t required_pages;
-
-    if ((int) amount / (float)PAGE_FRAME_SIZE == amount / (float)PAGE_FRAME_SIZE) 
-        required_pages = amount / PAGE_FRAME_SIZE;
-    else
-        required_pages = (amount / PAGE_FRAME_SIZE) + 1;
-
-    return page_manager_state.free_page_frame_count >= required_pages;
+    return page_manager_state.free_page_frame_count > amount;
 }
 
 

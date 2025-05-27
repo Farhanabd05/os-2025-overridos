@@ -39,7 +39,7 @@
 #define EXT2_FT_REG_FILE 1 // Regular File
 #define EXT2_FT_DIR 2 // Directory
 #define EXT2_FT_NEXT 3 // Character Special File
-
+#define UATTR_NOT_EMPTY       0b10101010
 /**
  * EXT2DriverRequest
  * Derived dand modified from FAT32DriverRequest legacy IF2130 OS 
@@ -468,4 +468,5 @@ bool ext2_move_dir(uint32_t parent_inode,
                      const char *src,
                      const char *dst);
 
+int32_t get_directory_table(uint32_t inode, struct EXT2DirectoryEntry *dir_table, uint32_t max_entries);
 #endif

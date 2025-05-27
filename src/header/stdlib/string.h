@@ -72,4 +72,11 @@ size_t strcspn(const char *s1, const char *s2);
  * @param delim delimitor between each token
  */
 // char* my_strtok(char* str, char delim);
+
+int string_to_int(const char *str);
+
+int wordLen(const char* str, uint16_t idx);
+void getWord(const char* str, uint16_t idx, char* buf);
+
+int countWords(const char* str);
 #endif
