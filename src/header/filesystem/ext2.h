@@ -464,4 +464,9 @@ uint32_t ext2_get_parent_inode(uint32_t dir_inode);
 bool ext2_rename_dir(uint32_t parent_inode,
                      const char *old_name,
                      const char *new_name);
+
+bool ext2_move_dir(uint32_t parent_inode,
+                     const char *src,
+                     const char *dst);
+
 #endif

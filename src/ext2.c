@@ -1546,7 +1546,278 @@ bool ext2_rename_dir(uint32_t parent_inode,
     
     // 11. Lakukan compaction untuk membersihkan entry kosong
     compact_directory(parent_inode);
+    return true;
+}
+
+bool ext2_move_dir(uint32_t parent_inode,
+                     const char *src,
+                     const char *dst){
+    
+    // ✅ QUICK FIX: Manual check dan re-init bgdtCache jika perlu
+    if (bgdtCache.table[0].bg_inode_table == 0) {
+        // Re-initialize bgdtCache
+        struct BlockBuffer buf;
+        read_blocks(&buf, 2, 1);
+        memcpy(&bgdtCache, buf.buf, sizeof(bgdtCache));
+        
+        // Jika masih 0, berarti filesystem corrupt atau belum dibuat
+        if (bgdtCache.table[0].bg_inode_table == 0) {
+            return false;
+        }
+    }
+    
+    // Debug: cek nilai parent_inode
+    if (parent_inode == 0 || parent_inode > 1000) {
+        return false;
+    }
+    
+    // 1. Validasi parent directory
+    uint32_t parent_bgd   = inode_to_bgd(parent_inode);
+    uint32_t parent_local = inode_to_local(parent_inode);
+    
+    if (parent_bgd >= GROUPS_COUNT) {
+        return false;
+    }
+    
+    uint32_t itb = bgdtCache.table[parent_bgd].bg_inode_table;
+    if (itb == 0) {
+        return false;
+    }
+    
+    uint32_t block_index = itb + (parent_local / INODES_PER_TABLE);
+    if (block_index == 0 || block_index > 10000) {
+        return false;
+    }
+    
+    struct BlockBuffer buf;
+    read_blocks(&buf, block_index, 1);
+    struct EXT2Inode *parent_node = &((struct EXT2Inode*)buf.buf)[parent_local % INODES_PER_TABLE];
+    
+    if (parent_node->i_mode == 0 || parent_node->i_mode == 0xFFFF) {
+        return false;
+    }
+    
+    if ((parent_node->i_mode & EXT2_S_IFDIR) == 0) {
+        return false;
+    }
+    
+    if (parent_node->i_size == 0 || parent_node->i_size > BLOCK_SIZE * 16) {
+        return false;
+    }
+    
+    // 2. Cari source directory dalam parent
+    struct BlockBuffer bl[2] = {0};
+    struct EXT2DriverRequest req = {
+        .buf = bl,
+        .parent_inode = parent_inode,
+        .buffer_size = BLOCK_SIZE * 2,
+        .name_len = 1,
+        .name = "."
+    };
+    
+    if (read_directory(&req) != 0) return false;
+    
+    // uint32_t src_entry_offset = 0;
+    struct EXT2DirectoryEntry *src_entry = NULL;
+    bool found_src = false;
+    
+    uint32_t offset = get_dir_first_child_offset(req.buf);
+    while (offset < BLOCK_SIZE * 2) {
+        struct EXT2DirectoryEntry *entry = get_directory_entry(req.buf, offset);
+        if (entry->rec_len == 0) break;
+        
+        if (entry->inode != 0 && 
+            entry->name_len == strlen(src) &&
+            strncmp(get_entry_name(entry), src, strlen(src)) == 0) {
+            src_entry = entry;
+            // src_entry_offset = offset;
+            found_src = true;
+            break;
+        }
+        offset += entry->rec_len;
+    }
+    
+    if (!found_src) return false;
+    
+    // Validasi bahwa src adalah direktori
+    if (src_entry->file_type != EXT2_FT_DIR) {
+        return false;
+    }
+    
+    // 3. Cari destination directory dalam parent yang sama
+    // uint32_t dst_entry_offset = 0;
+    struct EXT2DirectoryEntry *dst_entry = NULL;
+    bool found_dst = false;
+    
+    offset = get_dir_first_child_offset(req.buf);
+    while (offset < BLOCK_SIZE * 2) {
+        struct EXT2DirectoryEntry *entry = get_directory_entry(req.buf, offset);
+        if (entry->rec_len == 0) break;
+        
+        if (entry->inode != 0 && 
+            entry->name_len == strlen(dst) &&
+            strncmp(get_entry_name(entry), dst, strlen(dst)) == 0) {
+            dst_entry = entry;
+            // dst_entry_offset = offset;
+            found_dst = true;
+            break;
+        }
+        offset += entry->rec_len;
+    }
+    
+    if (!found_dst) return false;
+    
+    // Validasi bahwa dst adalah direktori
+    if (dst_entry->file_type != EXT2_FT_DIR) {
+        return false;
+    }
+    
+    // 4. Simpan informasi src directory untuk dipindahkan
+    uint32_t src_inode = src_entry->inode;
+    uint8_t src_name_len = src_entry->name_len;
+    char src_name[256];
+    memcpy(src_name, get_entry_name(src_entry), src_name_len);
+    src_name[src_name_len] = '\0';
+    
+    uint32_t dst_inode = dst_entry->inode;
+    
+    // 5. Baca destination directory untuk mencari ruang kosong
+    struct BlockBuffer dst_bl[2] = {0};
+    struct EXT2DriverRequest dst_req = {
+        .buf = dst_bl,
+        .parent_inode = dst_inode,
+        .buffer_size = BLOCK_SIZE * 2,
+        .name_len = 1,
+        .name = "."
+    };
+    
+    if (read_directory(&dst_req) != 0) return false;
+    
+    // 6. Cari ruang kosong di destination directory
+    uint16_t new_entry_size = get_entry_record_len(src_name_len);
+    uint32_t available_space = 0;
+    uint32_t insert_offset = 0;
+    struct EXT2DirectoryEntry *insert_after = NULL;
+    bool found_space = false;
+    
+    offset = get_dir_first_child_offset(dst_req.buf);
+    while (offset < BLOCK_SIZE * 2) {
+        struct EXT2DirectoryEntry *entry = get_directory_entry(dst_req.buf, offset);
+        if (entry->rec_len == 0) break;
+        
+        // Cek apakah nama sudah ada di destination
+        if (entry->inode != 0 && 
+            entry->name_len == src_name_len &&
+            strncmp(get_entry_name(entry), src_name, src_name_len) == 0) {
+            // Nama sudah ada di destination
+            return false;
+        }
+        
+        if (entry->inode != 0) {
+            // Entry yang valid - hitung sisa ruang setelah entry ini
+            uint16_t actual_size = get_entry_record_len(entry->name_len);
+            available_space = entry->rec_len - actual_size;
+            
+            if (available_space >= new_entry_size) {
+                // Ada ruang cukup setelah entry ini
+                insert_after = entry;
+                insert_offset = offset + actual_size;
+                found_space = true;
+                break;
+            }
+        } else {
+            // Entry kosong - bisa digunakan langsung
+            if (entry->rec_len >= new_entry_size) {
+                insert_after = NULL; // Insert di awal ruang kosong
+                insert_offset = offset;
+                found_space = true;
+                break;
+            }
+        }
+        
+        offset += entry->rec_len;
+    }
+    
+    if (!found_space) {
+        return false;
+    }
+    
+    // 7. Update parent pointer di src directory ("..") untuk menunjuk ke dst
+    uint32_t src_bgd = inode_to_bgd(src_inode);
+    uint32_t src_local = inode_to_local(src_inode);
+    uint32_t src_itb = bgdtCache.table[src_bgd].bg_inode_table;
+    uint32_t src_block_index = src_itb + (src_local / INODES_PER_TABLE);
+    
+    struct BlockBuffer src_inode_buf;
+    read_blocks(&src_inode_buf, src_block_index, 1);
+    struct EXT2Inode *src_dir_node = &((struct EXT2Inode*)src_inode_buf.buf)[src_local % INODES_PER_TABLE];
+    
+    // Baca directory block dari src untuk update ".."
+    struct BlockBuffer src_dir_buf;
+    read_blocks(&src_dir_buf, src_dir_node->i_block[0], 1);
+    
+    // Update ".." entry untuk menunjuk ke dst_inode
+    struct EXT2DirectoryEntry *dot_entry = (struct EXT2DirectoryEntry *)src_dir_buf.buf;
+    struct EXT2DirectoryEntry *dotdot_entry = get_next_directory_entry(dot_entry);
+    if (dotdot_entry && dotdot_entry->name_len == 2) {
+        dotdot_entry->inode = dst_inode;
+        write_blocks(&src_dir_buf, src_dir_node->i_block[0], 1);
+    }
+    
+    // 8. Buat entry baru di destination directory
+    struct EXT2DirectoryEntry *new_entry = get_directory_entry(dst_req.buf, insert_offset);
+    new_entry->inode = src_inode;
+    new_entry->name_len = src_name_len;
+    new_entry->file_type = EXT2_FT_DIR;
+    new_entry->rec_len = new_entry_size;
+    
+    // Copy nama
+    char *new_name_ptr = get_entry_name(new_entry);
+    memcpy(new_name_ptr, src_name, src_name_len);
+    
+    // Update rec_len entry sebelumnya jika perlu
+    if (insert_after != NULL) {
+        uint16_t actual_size = get_entry_record_len(insert_after->name_len);
+        insert_after->rec_len = actual_size;
+        
+        // Update rec_len entry baru untuk menggunakan sisa ruang
+        uint32_t remaining_space = available_space - new_entry_size;
+        new_entry->rec_len = new_entry_size + remaining_space;
+    }
+    
+    // 9. Tulis kembali destination directory
+    uint32_t dst_bgd = inode_to_bgd(dst_inode);
+    uint32_t dst_local = inode_to_local(dst_inode);
+    uint32_t dst_itb = bgdtCache.table[dst_bgd].bg_inode_table;
+    uint32_t dst_block_index = dst_itb + (dst_local / INODES_PER_TABLE);
+    
+    struct BlockBuffer dst_inode_buf;
+    read_blocks(&dst_inode_buf, dst_block_index, 1);
+    struct EXT2Inode *dst_dir_node = &((struct EXT2Inode*)dst_inode_buf.buf)[dst_local % INODES_PER_TABLE];
+    
+    struct BlockBuffer dst_write_buf = {0};
+    memcpy(dst_write_buf.buf, dst_req.buf, BLOCK_SIZE);
+    write_blocks(&dst_write_buf, dst_dir_node->i_block[0], 1);
+    
+    // 10. Hapus entry dari source parent directory
+    src_entry->inode = 0;
+    
+    // Tulis kembali source parent directory
+    struct BlockBuffer src_write_buf = {0};
+    memcpy(src_write_buf.buf, req.buf, BLOCK_SIZE);
+    write_blocks(&src_write_buf, parent_node->i_block[0], 1);
+    
+    // 11. Update directory counts
+    if (src_bgd != dst_bgd) {
+        bgdtCache.table[src_bgd].bg_used_dirs_count--;
+        bgdtCache.table[dst_bgd].bg_used_dirs_count++;
+    }
+    
+    // 12. Lakukan compaction pada source parent directory
+    compact_directory(parent_inode);
+    
+    // 13. Sync metadata
+    sync_metadata();
     
     return true;
-
 }

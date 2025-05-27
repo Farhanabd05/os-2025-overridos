@@ -365,10 +365,22 @@ static void do_mv(const char *src, const char *dst) {
         return;
     }
     if (is_directory(src)) {
-        if (!ext2_rename_dir(current_dir_inode, src, dst)) {
-            syscall(PUTS, (uint32_t)"[mv] rename_dir failed\n", 23, 0xC);
-        } else {
-            syscall(PUTS, (uint32_t)"[mv] rename_dir succeeded\n", 25, 0xA);
+        if (is_directory(dst)) {
+            // Jika keduanya direktori, kita bisa langsung rename
+            // rename src ke dst
+            if (!ext2_move_dir(current_dir_inode, src, dst)) {
+                syscall(PUTS, (uint32_t)"[mv] move_dir failed\n", 23, 0xC);
+            } else {
+                syscall(PUTS, (uint32_t)"[mv] move_dir succeeded\n", 25, 0xA);
+            }
+            return;
+        }
+        else {
+            if (!ext2_rename_dir(current_dir_inode, src, dst)) {
+                syscall(PUTS, (uint32_t)"[mv] rename_dir failed\n", 23, 0xC);
+            } else {
+                syscall(PUTS, (uint32_t)"[mv] rename_dir succeeded\n", 25, 0xA);
+            }
         }
         return;
     }
