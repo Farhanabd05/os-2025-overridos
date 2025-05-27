@@ -193,10 +193,11 @@ void exec(char* filename){
         puts_2(hex, 0x0A);
     }
     puts_2("\n", 0x0A);
+
     
     // 4) Siapkan request untuk syscall exec (syscall 13)
     puts_2("DEBUG: Preparing exec syscall\n", 0x0A);
-    struct EXT2DriverRequest exec_req = {
+     struct EXT2DriverRequest exec_req = {
         .buf          = file_buf,
         .name         = filename,
         .name_len     = strlen(filename),

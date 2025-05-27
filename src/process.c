@@ -125,6 +125,10 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
     puts_22("Creating new user process: ", 0xF);
     puts_22(request.name, 0xE);
     puts_22("\n", 0xF);
+    char filename[1024];
+    for(int i = 0; i < request.name_len && i < 1023; i++) {
+        filename[i] = request.name[i];
+    }
     
     if (process_manager_state.active_process_count >= PROCESS_COUNT_MAX) {
         puts_22("ERROR: Max process count exceeded\n", 0x4);
@@ -185,6 +189,7 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
     pcb->memory.page_frame_used_count = pages_needed;
     puts_22("Reading file into memory...\n", 0xF);
 
+    request.name = filename;
     int8_t read_ret = read(request);
     puts_22("read() returned: ", 0xF);
     puts_22_integer(read_ret);
