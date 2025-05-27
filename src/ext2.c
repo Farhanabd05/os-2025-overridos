@@ -1430,7 +1430,7 @@ bool ext2_rename_dir(uint32_t parent_inode,
     struct EXT2DriverRequest req = {
         .buf = bl,
         .parent_inode = parent_inode,
-        .buffer_size = BLOCK_SIZE * 2,
+        .buffer_size = BLOCK_SIZE * BLOCK_COUNT,
         .name_len = 1,
         .name = "."
     };
@@ -1443,7 +1443,7 @@ bool ext2_rename_dir(uint32_t parent_inode,
     bool found_old = false;
     
     uint32_t offset = get_dir_first_child_offset(req.buf);
-    while (offset < BLOCK_SIZE * 2) {
+    while (offset < BLOCK_SIZE * BLOCK_COUNT) {
         struct EXT2DirectoryEntry *entry = get_directory_entry(req.buf, offset);
         if (entry->rec_len == 0) break;
         
@@ -1470,7 +1470,7 @@ bool ext2_rename_dir(uint32_t parent_inode,
     struct EXT2DirectoryEntry *insert_after = NULL;
     bool found_space = false;
     
-    while (offset < BLOCK_SIZE * 2) {
+    while (offset < BLOCK_SIZE * BLOCK_COUNT) {
         struct EXT2DirectoryEntry *entry = get_directory_entry(req.buf, offset);
         if (entry->rec_len == 0) break;
         
@@ -1610,7 +1610,7 @@ bool ext2_move_dir(uint32_t parent_inode,
     struct EXT2DriverRequest req = {
         .buf = bl,
         .parent_inode = parent_inode,
-        .buffer_size = BLOCK_SIZE * 2,
+        .buffer_size = BLOCK_SIZE * BLOCK_COUNT,
         .name_len = 1,
         .name = "."
     };
@@ -1622,7 +1622,7 @@ bool ext2_move_dir(uint32_t parent_inode,
     bool found_src = false;
     
     uint32_t offset = get_dir_first_child_offset(req.buf);
-    while (offset < BLOCK_SIZE * 2) {
+    while (offset < BLOCK_SIZE * BLOCK_COUNT) {
         struct EXT2DirectoryEntry *entry = get_directory_entry(req.buf, offset);
         if (entry->rec_len ==  0) break;
         
@@ -1650,7 +1650,7 @@ bool ext2_move_dir(uint32_t parent_inode,
     bool found_dst = false;
     
     offset = get_dir_first_child_offset(req.buf);
-    while (offset < BLOCK_SIZE * 2) {
+    while (offset < BLOCK_SIZE * BLOCK_COUNT) {
         struct EXT2DirectoryEntry *entry = get_directory_entry(req.buf, offset);
         if (entry->rec_len == 0) break;
         
@@ -1686,7 +1686,7 @@ bool ext2_move_dir(uint32_t parent_inode,
     struct EXT2DriverRequest dst_req = {
         .buf = dst_bl,
         .parent_inode = dst_inode,
-        .buffer_size = BLOCK_SIZE * 2,
+        .buffer_size = BLOCK_SIZE * BLOCK_COUNT,
         .name_len = 1,
         .name = "."
     };
@@ -1705,13 +1705,13 @@ bool ext2_move_dir(uint32_t parent_inode,
     uint32_t last_valid_offset = 0;
 
     // Scan semua entry untuk mencari ruang kosong
-    while (offset < BLOCK_SIZE * 2) {
+    while (offset < BLOCK_SIZE * BLOCK_COUNT) {
         struct EXT2DirectoryEntry *entry = get_directory_entry(dst_req.buf, offset);
         
         // Validasi entry
         if (entry->rec_len == 0 || 
             entry->rec_len < sizeof(struct EXT2DirectoryEntry) ||
-            offset + entry->rec_len > BLOCK_SIZE * 2) {
+            offset + entry->rec_len > BLOCK_SIZE * BLOCK_COUNT) {
             break;
         }
         
@@ -1774,11 +1774,11 @@ bool ext2_move_dir(uint32_t parent_inode,
         uint32_t used_space = 0;
         offset = 0;
         
-        while (offset < BLOCK_SIZE * 2) {
+        while (offset < BLOCK_SIZE * BLOCK_COUNT) {
             struct EXT2DirectoryEntry *entry = get_directory_entry(dst_req.buf, offset);
             
             if (entry->rec_len == 0 || 
-                offset + entry->rec_len > BLOCK_SIZE * 2) {
+                offset + entry->rec_len > BLOCK_SIZE * BLOCK_COUNT) {
                 break;
             }
             
@@ -1794,7 +1794,7 @@ bool ext2_move_dir(uint32_t parent_inode,
         }
         
         // Cek apakah ada ruang di akhir block
-        uint32_t remaining_space = (BLOCK_SIZE * 2) - used_space;
+        uint32_t remaining_space = (BLOCK_SIZE * BLOCK_COUNT) - used_space;
         
         if (remaining_space >= new_entry_size && last_valid_entry != NULL) {
             // Ada ruang cukup di akhir directory

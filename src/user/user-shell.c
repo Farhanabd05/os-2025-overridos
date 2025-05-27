@@ -3,7 +3,7 @@
 #include "../header/filesystem/ext2.h"
 #include "../header/stdlib/string.h"    // untuk strlen()
 #include "../header/text/framebuffer.h"   // untuk puts()
-#define BLOCK_COUNT 16
+
 #define READ 0 
 #define READ_DIR 1 
 #define WRITE 2 
@@ -253,7 +253,7 @@ static void do_cp(const char *src, const char *dst) {
     } else {
         syscall(PUTS, (uint32_t)"[ok] Error selain kategori diatas\n", 38, 0xC);
     }
-    
+
 }
 
 // stub untuk perintah rm
