@@ -186,8 +186,12 @@ static void do_mkdir(const char *dirname) {
     // Tampilkan hasilnya
     if (retcode == 0) {
         // syscall(PUTS, (uint32_t)"[mkdir] OK\n", 10, 0xF);
+    } else if (retcode == 1) {
+        syscall(PUTS, (uint32_t)"[mkdir] Entry dengan nama sudah ada\n", 36, 0xC);
+    } else if (retcode == 2) {
+        syscall(PUTS, (uint32_t)"[mkdir] Parent folder tidak dapat dibaca / invalid\n", 50, 0xC);
     } else {
-        syscall(PUTS, (uint32_t)"[mkdir] ERR\n", 12, red);
+        syscall(PUTS, (uint32_t)"[mkdir] Error selain kategori diatas\n", 38, 0xC);
     }
 }
 
@@ -240,11 +244,16 @@ static void do_cp(const char *src, const char *dst) {
     syscall(WRITE, (uint32_t)&wreq, (uint32_t)&wret, 0);
 
     // 6) laporkan hasil WRITE
-    if (wret != 0) {
-        syscall(PUTS, (uint32_t)"[cp] WRITE ERR\n", 15, red);
-        return;
+    if (wret == 0) {
+        syscall(PUTS, (uint32_t)"[cp] OK\n", 8, 0xF);
+    } else if (wret == 1) {
+        syscall(PUTS, (uint32_t)"[ok] Entry dengan nama sudah ada\n", 36, 0xC);
+    } else if (wret == 2) {
+        syscall(PUTS, (uint32_t)"[ok] Parent folder tidak dapat dibaca / invalid\n", 50, 0xC);
+    } else {
+        syscall(PUTS, (uint32_t)"[ok] Error selain kategori diatas\n", 38, 0xC);
     }
-
+    
 }
 
 // stub untuk perintah rm
@@ -449,10 +458,16 @@ static void do_mv(const char *src, const char *dst) {
             syscall(WRITE, (uint32_t)&wreq, (uint32_t)&wret, 0);
 
             // 6) laporkan hasil WRITE
-            if (wret != 0) {
-                syscall(PUTS, (uint32_t)"[cp] WRITE ERR\n", 15, red);
-                return;
+            if (wret == 0) {
+                syscall(PUTS, (uint32_t)"[mkdir] OK\n", 10, 0xF);
+            } else if (wret == 1) {
+                syscall(PUTS, (uint32_t)"[mv] Entry dengan nama sudah ada\n", 36, 0xC);
+            } else if (wret == 2) {
+                syscall(PUTS, (uint32_t)"[mv] Parent folder tidak dapat dibaca / invalid\n", 50, 0xC);
+            } else {
+                syscall(PUTS, (uint32_t)"[mv] Error selain kategori diatas\n", 38, 0xC);
             }
+
             do_rm(src); // hapus file src setelah copy
         } else {
             do_cp(src, dst);

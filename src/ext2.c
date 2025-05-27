@@ -1624,7 +1624,7 @@ bool ext2_move_dir(uint32_t parent_inode,
     uint32_t offset = get_dir_first_child_offset(req.buf);
     while (offset < BLOCK_SIZE * 2) {
         struct EXT2DirectoryEntry *entry = get_directory_entry(req.buf, offset);
-        if (entry->rec_len == 0) break;
+        if (entry->rec_len ==  0) break;
         
         if (entry->inode != 0 && 
             entry->name_len == strlen(src) &&
@@ -1699,11 +1699,21 @@ bool ext2_move_dir(uint32_t parent_inode,
     uint32_t insert_offset = 0;
     struct EXT2DirectoryEntry *insert_after = NULL;
     bool found_space = false;
-    
+
     offset = get_dir_first_child_offset(dst_req.buf);
+    struct EXT2DirectoryEntry *last_valid_entry = NULL;
+    uint32_t last_valid_offset = 0;
+
+    // Scan semua entry untuk mencari ruang kosong
     while (offset < BLOCK_SIZE * 2) {
         struct EXT2DirectoryEntry *entry = get_directory_entry(dst_req.buf, offset);
-        if (entry->rec_len == 0) break;
+        
+        // Validasi entry
+        if (entry->rec_len == 0 || 
+            entry->rec_len < sizeof(struct EXT2DirectoryEntry) ||
+            offset + entry->rec_len > BLOCK_SIZE * 2) {
+            break;
+        }
         
         // Cek apakah nama sudah ada di destination
         if (entry->inode != 0 && 
@@ -1714,7 +1724,11 @@ bool ext2_move_dir(uint32_t parent_inode,
         }
         
         if (entry->inode != 0) {
-            // Entry yang valid - hitung sisa ruang setelah entry ini
+            // Entry yang valid - simpan sebagai kandidat terakhir
+            last_valid_entry = entry;
+            last_valid_offset = offset;
+            
+            // Hitung sisa ruang setelah entry ini
             uint16_t actual_size = get_entry_record_len(entry->name_len);
             available_space = entry->rec_len - actual_size;
             
@@ -1730,6 +1744,7 @@ bool ext2_move_dir(uint32_t parent_inode,
             if (entry->rec_len >= new_entry_size) {
                 insert_after = NULL; // Insert di awal ruang kosong
                 insert_offset = offset;
+                available_space = entry->rec_len;
                 found_space = true;
                 break;
             }
@@ -1737,11 +1752,66 @@ bool ext2_move_dir(uint32_t parent_inode,
         
         offset += entry->rec_len;
     }
-    
+
+    // ✅ PERBAIKAN UTAMA: Jika belum menemukan ruang, cek entry terakhir yang valid
+    if (!found_space && last_valid_entry != NULL) {
+        // Hitung actual size dari entry terakhir
+        uint16_t actual_size = get_entry_record_len(last_valid_entry->name_len);
+        uint32_t current_available = last_valid_entry->rec_len - actual_size;
+        
+        if (current_available >= new_entry_size) {
+            // Ada ruang cukup di entry terakhir
+            insert_after = last_valid_entry;
+            insert_offset = last_valid_offset + actual_size;
+            available_space = current_available;
+            found_space = true;
+        }
+    }
+
+    // ✅ ALTERNATIF: Jika masih belum ketemu, cari space di akhir directory
+    if (!found_space) {
+        // Hitung total space yang sudah digunakan
+        uint32_t used_space = 0;
+        offset = 0;
+        
+        while (offset < BLOCK_SIZE * 2) {
+            struct EXT2DirectoryEntry *entry = get_directory_entry(dst_req.buf, offset);
+            
+            if (entry->rec_len == 0 || 
+                offset + entry->rec_len > BLOCK_SIZE * 2) {
+                break;
+            }
+            
+            if (entry->inode != 0) {
+                // Entry valid - hitung space yang benar-benar dibutuhkan
+                uint16_t actual_size = get_entry_record_len(entry->name_len);
+                used_space += actual_size;
+                last_valid_entry = entry;
+                last_valid_offset = offset;
+            }
+            
+            offset += entry->rec_len;
+        }
+        
+        // Cek apakah ada ruang di akhir block
+        uint32_t remaining_space = (BLOCK_SIZE * 2) - used_space;
+        
+        if (remaining_space >= new_entry_size && last_valid_entry != NULL) {
+            // Ada ruang cukup di akhir directory
+            uint16_t actual_size = get_entry_record_len(last_valid_entry->name_len);
+            insert_after = last_valid_entry;
+            insert_offset = last_valid_offset + actual_size;
+            available_space = remaining_space;
+            found_space = true;
+            
+            // Adjust rec_len dari entry terakhir ke ukuran sebenarnya
+            last_valid_entry->rec_len = actual_size;
+        }
+    }
+
     if (!found_space) {
         return false;
     }
-    
     // 7. Update parent pointer di src directory ("..") untuk menunjuk ke dst
     uint32_t src_bgd = inode_to_bgd(src_inode);
     uint32_t src_local = inode_to_local(src_inode);
