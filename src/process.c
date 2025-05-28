@@ -122,63 +122,49 @@ void puts_22_hex(uint32_t value) {
 }
 
 int32_t process_create_user_process(struct EXT2DriverRequest request) {
-    puts_22("Creating new user process: ", 0xF);
-    puts_22(request.name, 0xE);
-    puts_22("\n", 0xF);
     char filename[1024];
     for(int i = 0; i < request.name_len && i < 1023; i++) {
         filename[i] = request.name[i];
     }
     
     if (process_manager_state.active_process_count >= PROCESS_COUNT_MAX) {
-        puts_22("ERROR: Max process count exceeded\n", 0x4);
         return PROCESS_CREATE_FAIL_MAX_PROCESS_EXCEEDED;
     }
     
     if ((uint32_t)request.buf >= KERNEL_VIRTUAL_ADDRESS_BASE) {
-        puts_22("ERROR: Invalid entrypoint - ", 0x4);
-        puts_22_hex((uint32_t)request.buf);
-        puts_22("\n", 0x4);
+
         return PROCESS_CREATE_FAIL_INVALID_ENTRYPOINT;
     }
 
     int32_t index = get_inactive_process_index();
     if (index == -1) {
-        puts_22("ERROR: No inactive process slot available\n", 0x4);
         return PROCESS_CREATE_FAIL_MAX_PROCESS_EXCEEDED;
     }
-    puts_22("Using process slot: ", 0xF);
-    puts_22_integer(index);
-    puts_22("\n", 0xF);
+
 
     uint32_t pages_needed = ceil_div(request.buffer_size + PAGE_FRAME_SIZE, PAGE_FRAME_SIZE);
-    puts_22("Pages needed: ", 0xF);
-    puts_22_integer(pages_needed);
-    puts_22("\n", 0xF);
+
     
     if (pages_needed > PROCESS_PAGE_FRAME_COUNT_MAX || !paging_allocate_check(pages_needed)) {
-        puts_22("ERROR: Not enough memory\n", 0x4);
         return PROCESS_CREATE_FAIL_NOT_ENOUGH_MEMORY;
     }
 
     struct ProcessControlBlock* pcb = &_process_list[index];
     memset(pcb, 0, sizeof(struct ProcessControlBlock));
     
-    memcpy(pcb->metadata.name, request.name, 8);
-    pcb->metadata.pid = generate_new_pid();
-    puts_22("Assigned PID: ", 0xF);
-    puts_22_integer(pcb->metadata.pid);
-    puts_22("\n", 0xF);
     
     pcb->metadata.active = true;
     pcb->metadata.cur_state = READY;
 
+    // copy requeest to local
+    struct EXT2DriverRequest local_request = request;
+    local_request.name = filename;
+
+
     struct PageDirectory* current_pd = paging_get_current_page_directory_addr();
-    puts_22("Creating new page directory...\n", 0xF);
     pcb->context.page_directory_virtual_addr = paging_create_new_page_directory();
     paging_use_page_directory(pcb->context.page_directory_virtual_addr);
 
-    puts_22("Allocating user pages...\n", 0xF);
     for (uint32_t i = 0; i < pages_needed; i++) {
         void* addr = request.buf + i * PAGE_FRAME_SIZE;
         paging_allocate_user_page_frame(pcb->context.page_directory_virtual_addr, addr);
@@ -187,48 +173,38 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
     }
 
     pcb->memory.page_frame_used_count = pages_needed;
-    puts_22("Reading file into memory...\n", 0xF);
 
-    request.name = filename;
-    int8_t read_ret = read(request);
-    puts_22("read() returned: ", 0xF);
-    puts_22_integer(read_ret);
-    puts_22("\n", 0xF);
+    int8_t read_ret = read(local_request);
 
     if (read_ret != 0) {
-        puts_22("    parent_inode = ", 0xE);  puts_22_integer(request.parent_inode);  puts_22("\n", 0xE);
-        puts_22("    buffer_size  = ", 0xE);  puts_22_integer(request.buffer_size);   puts_22("\n", 0xE);
-        puts_22("    name_len     = ", 0xE);  puts_22_integer(request.name_len);      puts_22("\n", 0xE);
-        puts_22("    name         = ", 0xE);  puts_22(request.name, 0xE);             puts_22("\n", 0xE);
-
-        puts_22("ERROR: File system read failure\n", 0x4);
         return PROCESS_CREATE_FAIL_FS_READ_FAILURE;
     }
 
     paging_use_page_directory(current_pd);
 
     pcb->context.eip = (uint32_t)request.buf;
-    puts_22("Entry point: ", 0xF);
-    puts_22_hex(pcb->context.eip);
-    puts_22("\n", 0xF);
     
     pcb->context.eflags = CPU_EFLAGS_BASE_FLAG | CPU_EFLAGS_FLAG_INTERRUPT_ENABLE;
 
-    uint16_t seg = GDT_USER_DATA_SEGMENT_SELECTOR;
+    uint16_t seg = GDT_USER_DATA_SEGMENT_SELECTOR | 0x3; // User data segment, RPL=3
     pcb->context.cpu.segment.ds = seg;
     pcb->context.cpu.segment.es = seg;
     pcb->context.cpu.segment.fs = seg;
     pcb->context.cpu.segment.gs = seg;
 
-    pcb->context.cpu.stack.esp = (uint32_t)request.buf + request.buffer_size - 4;
-    puts_22("Stack pointer: ", 0xF);
-    puts_22_hex(pcb->context.cpu.stack.esp);
-    puts_22("\n", 0xF);
+    pcb->context.cpu.stack.esp = 0x400000 - 4;
+    pcb->context.cpu.stack.ebp = 0x400000 - 4;
+    // puts_22("Stack pointer: ", 0xF);
+    // puts_22_hex(pcb->context.cpu.stack.esp);
+    // puts_22("\n", 0xF);
     
     process_manager_state.active_process_count++;
-    puts_22("Process created successfully! Active processes: ", 0xA);
-    puts_22_integer(process_manager_state.active_process_count);
-    puts_22("\n", 0xA);
+    // set info
+    pcb->metadata.pid = index;
+    
+    // puts_22("Process created successfully! Active processes: ", 0xA);
+    // puts_22_integer(process_manager_state.active_process_count);
+    // puts_22("\n", 0xA);
     
     return PROCESS_CREATE_SUCCESS;
 }

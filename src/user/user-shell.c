@@ -79,10 +79,6 @@ void ps(){
 
 void exec(char* filename){
     
-    puts_2("DEBUG: Starting exec for ", 0x0E);
-    puts_2(filename, 0x0E);
-    puts_2("\n", 0x0E);
-    
     // 1) Cari file executable di direktori current menggunakan EXT2
     struct BlockBuffer bls[BLOCK_COUNT] = {0};
     struct EXT2DriverRequest req = {
@@ -97,26 +93,13 @@ void exec(char* filename){
     user_syscall(READ_DIR, (uint32_t)&req, (uint32_t)&retcode, 0);
 
     if (retcode != 0) {
-        puts_2("DEBUG: read_DIR failed with code ", 0x04);
-        puts_2_integer(retcode);
-        puts_2("\n", 0x04);
-        puts_2("Error: ", 0x04);
-        puts_2("Cannot read current directory\n", 0x07);
         return;
     }
-    
-    puts_2("DEBUG: Directory read successful\n", 0x0A);
     
     // 2) Scan directory entries untuk mencari file
     uint8_t *dir_buf = bls[0].buf;
     uint32_t offset = get_dir_first_child_offset(dir_buf);
     bool found = false;
-    
-    puts_2("DEBUG: Scanning directory entries\n", 0x0A);
-    // buat deklrasi variabel found_entry
-    puts_2("DEBUG: Current directory inode: ", 0x0A);
-    puts_2_integer(current_dir_inode);
-    puts_2("\n", 0x0A);
     // struct EXT2DirectoryEntry *found_entry = NULL;
     while (offset < BLOCK_SIZE * BLOCK_COUNT) {
         struct EXT2DirectoryEntry *entry = get_directory_entry(dir_buf, offset);
@@ -124,19 +107,13 @@ void exec(char* filename){
         
         if (entry->inode != 0 && entry->file_type == EXT2_FT_REG_FILE) {
             char *entry_name = get_entry_name(entry);
-            puts_2("DEBUG: Found file: ", 0x0A);
             // Note: entry_name might not be null-terminated, so we print with length
-            for (int i = 0; i < entry->name_len; i++) {
-                char c[2] = {entry_name[i], '\0'};
-                puts_2(c, 0x0A);
-            }
-            puts_2("\n", 0x0A);
+            // for (int i = 0; i < entry->name_len; i++) {
+            //     char c[2] = {entry_name[i], '\0'};
+            // }
             
             if (entry->name_len == strlen(filename) && 
                 strncmp(entry_name, filename, entry->name_len) == 0) {
-                puts_2("DEBUG: File found! Inode: ", 0x0A);
-                puts_2_integer(entry->inode);
-                puts_2("\n", 0x0A);
                 found = true;
                 // found_entry = entry; // Simpan entry yang ditemukan
 
@@ -147,14 +124,10 @@ void exec(char* filename){
     }
     
     if (!found) {
-        puts_2("DEBUG: File not found in directory\n", 0x04);
-        puts_2("Error: ", 0x04);
-        puts_2("File not found\n", 0x07);
         return;
     }
     
     // 3) Baca file untuk mendapatkan ukuran sebenarnya
-    puts_2("DEBUG: Reading executable file\n", 0x0A);
     struct BlockBuffer file_buf[BLOCK_COUNT] = {0};
     struct EXT2DriverRequest file_req = {
         .buf          = file_buf,
@@ -169,34 +142,25 @@ void exec(char* filename){
     user_syscall(READ, (uint32_t)&file_req, (uint32_t)&read_ret, 0);
     
     if (read_ret != 0) {
-        puts_2("DEBUG: File read failed with code ", 0x04);
-        puts_2_integer(read_ret);
-        puts_2("\n", 0x04);
-        puts_2("Error: ", 0x04);
-        puts_2("Cannot read executable file\n", 0x07);
         return;
     }
     
-    puts_2("DEBUG: File read successful, size: ", 0x0A);
-    puts_2_integer(file_req.buffer_size);
-    puts_2(" bytes\n", 0x0A);
     
     // Debug: Print first few bytes of the file to verify it's an ELF
-    puts_2("DEBUG: First 16 bytes of file: ", 0x0A);
-    for (int i = 0; i < 16 && i < BLOCK_SIZE; i++) {
-        char hex[4];
-        uint8_t byte = file_buf[0].buf[i];
-        hex[0] = "0123456789ABCDEF"[byte >> 4];
-        hex[1] = "0123456789ABCDEF"[byte & 0xF];
-        hex[2] = ' ';
-        hex[3] = '\0';
-        puts_2(hex, 0x0A);
-    }
-    puts_2("\n", 0x0A);
+    // for (int i = 0; i < 16 && i < BLOCK_SIZE; i++) {
+    //     char hex[4];
+    //     uint8_t byte = file_buf[0].buf[i];
+    //     hex[0] = "0123456789ABCDEF"[byte >> 4];
+    //     hex[1] = "0123456789ABCDEF"[byte & 0xF];
+    //     hex[2] = ' ';
+    //     hex[3] = '\0';
+    //     puts_2(hex, 0x0A);
+    // }
+    // puts_2("\n", 0x0A);
 
     
     // 4) Siapkan request untuk syscall exec (syscall 13)
-    puts_2("DEBUG: Preparing exec syscall\n", 0x0A);
+    // puts_2("DEBUG: Preparing exec syscall\n", 0x0A);
      struct EXT2DriverRequest exec_req = {
         .buf          = file_buf,
         .name         = filename,
@@ -206,13 +170,13 @@ void exec(char* filename){
         .is_directory = false
     };
     
-    puts_2("DEBUG: Calling exec syscall (13)\n", 0x0E);
+    // puts_2("DEBUG: Calling exec syscall (13)\n", 0x0E);
     uint32_t exec_retcode = -1;
     user_syscall(13, (uint32_t)&exec_req, (uint32_t)&exec_retcode, 0);
     
-    puts_2("DEBUG: Exec syscall returned code ", 0x0E);
-    puts_2_integer(exec_retcode);
-    puts_2("\n", 0x0E);
+    // // puts_2("DEBUG: Exec syscall returned code ", 0x0E);
+    // puts_2_integer(exec_retcode);
+    // puts_2("\n", 0x0E);
     
     // 5) Handle return codes
     if (exec_retcode == 1) {

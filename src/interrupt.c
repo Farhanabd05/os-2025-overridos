@@ -83,17 +83,15 @@ void main_interrupt_handler(struct InterruptFrame frame)
         syscall(frame);
         break;
     case (PIC1_OFFSET + IRQ_TIMER):
-        if (process_manager_state.active_process_count > 1) {
-            struct Context ctx = {
-                .cpu    = frame.cpu,
-                .eflags = frame.int_stack.eflags,
-                .eip    = frame.int_stack.eip,
-            };
-            scheduler_save_context_to_current_running_pcb(ctx);
-            scheduler_switch_to_next_process();
-        }
+        struct Context ctx = {
+            .cpu    = frame.cpu,
+            .eflags = frame.int_stack.eflags,
+            .eip    = frame.int_stack.eip,
+        };
+        scheduler_save_context_to_current_running_pcb(ctx);
         /* WAJIB: beri tahu PIC bahwa IRQ0 sudah selesai */
-        pic_ack(PIC1_OFFSET + IRQ_TIMER);
+        pic_ack( IRQ_TIMER);
+        scheduler_switch_to_next_process();
         break;
     case  PAGE_FAULT:
         // Handle page fault
