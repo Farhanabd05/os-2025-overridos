@@ -45,13 +45,8 @@
 #define PROCESS_CREATE_FAIL_NOT_ENOUGH_MEMORY    3
 #define PROCESS_CREATE_FAIL_FS_READ_FAILURE      4
 
-typedef enum PROCESS_STATE {
-    READY,
-    RUNNING,
-    BLOCKED,
-} PROCESS_STATE;
 
-// ================================================NEW=============================================
+struct ProcessInfo; //tambahan
 
 /**
  * Contain information needed for task to be able to get interrupted and resumed later
@@ -65,8 +60,14 @@ struct Context {
     struct CPURegister cpu;
     uint32_t eip;
     uint32_t eflags;
-    struct PageDirectory* page_directory_virtual_addr;
+    struct PageDirectory *page_directory_virtual_addr;
 };
+
+typedef enum PROCESS_STATE {
+    READY = 0,
+    RUNNING = 1,
+    BLOCK = 2
+} PROCESS_STATE;
 
 /**
  * Structure data containing information about a process
@@ -78,28 +79,25 @@ struct Context {
 struct ProcessControlBlock {
     struct {
         uint32_t pid;
-        PROCESS_STATE cur_state;
+        PROCESS_STATE state;
         bool active;
         char name[8];
     } metadata;
 
     struct Context context;
-
+    
     struct {
         void     *virtual_addr_used[PROCESS_PAGE_FRAME_COUNT_MAX];
         uint32_t page_frame_used_count;
     } memory;
 };
 
-extern struct ProcessControlBlock _process_list[PROCESS_COUNT_MAX];
-
-struct ProcessState{
-    int active_process_count;
-    int cur_idx;
-    int total_pid;
+struct ProcessManagerState {
+    bool     is_process_active[PROCESS_COUNT_MAX];
+    uint32_t active_process_count;
 };
 
-extern struct ProcessState process_manager_state;
+extern struct ProcessControlBlock _process_list[PROCESS_COUNT_MAX];
 
 /**
  * Get currently running process PCB pointer
@@ -107,8 +105,6 @@ extern struct ProcessState process_manager_state;
  * @return Will return NULL if there's no running process
  */
 struct ProcessControlBlock* process_get_current_running_pcb_pointer(void);
-
-void getActivePCB(struct ProcessControlBlock* ptr,int* count);
 
 /**
  * Create new user process and setup the virtual address space.
@@ -128,5 +124,19 @@ int32_t process_create_user_process(struct EXT2DriverRequest request);
  */
 bool process_destroy(uint32_t pid);
 
+//tambahan 
+struct ProcessInfo;
+
+/**
+ * Get information about all active processes
+ * @param info_array Array to store process information
+ * @param count Pointer to store number of active processes
+ * @return 0 if successful, negative if error
+ */
+int8_t process_get_all_process_info(struct ProcessInfo *info_array, uint32_t *count);
+
+void getActivePCB(struct ProcessControlBlock* ptr, int* count);
+
+bool release_memory(struct ProcessControlBlock* pcb);
 
 #endif

@@ -1,31 +1,232 @@
 #include "header/process/process.h"
-#include "header/filesystem/ext2.h"
 #include "header/memory/paging.h"
 #include "header/stdlib/string.h"
 #include "header/cpu/gdt.h"
+#include <string.h>
 
-static void user_syscall_2(uint32_t eax, uint32_t ebx, uint32_t ecx, uint32_t edx) {
-    __asm__ volatile("mov %0, %%ebx" : /* <Empty> */ : "r"(ebx));
-    __asm__ volatile("mov %0, %%ecx" : /* <Empty> */ : "r"(ecx));
-    __asm__ volatile("mov %0, %%edx" : /* <Empty> */ : "r"(edx));
-    __asm__ volatile("mov %0, %%eax" : /* <Empty> */ : "r"(eax));
-    // Note : gcc usually use %eax as intermediate register,
-    //        so it need to be the last one to mov
-    __asm__ volatile("int $0x30");
-}
+struct ProcessControlBlock _process_list[PROCESS_COUNT_MAX] = {0};
 
-void puts_22(char* val, uint32_t color)
-{
-    user_syscall_2(6, (uint32_t) val, strlen(val), color);
-}
-
-struct ProcessControlBlock _process_list[PROCESS_COUNT_MAX];
-
-struct ProcessState process_manager_state = {
+static struct ProcessManagerState process_manager_state = {
+    .is_process_active = {[0 ... PROCESS_COUNT_MAX-1]  = false},
     .active_process_count = 0,
-    .cur_idx = -1,
-    .total_pid = 0,
 };
+
+int32_t process_list_get_inactive_index(){
+    int32_t ret = 0;
+    while(ret < PROCESS_COUNT_MAX && process_manager_state.is_process_active[ret]){
+        ret++;
+    }
+    process_manager_state.is_process_active[ret] = true;
+    process_manager_state.active_process_count++;
+    return ret;
+}
+
+struct ProcessControlBlock* process_get_current_running_pcb_pointer(void){
+    for (uint32_t i = 0; i < PROCESS_COUNT_MAX; i++){
+        if (process_manager_state.is_process_active[i] && _process_list[i].metadata.state==RUNNING){
+            return &_process_list[i];
+        }
+    }
+    return NULL;
+}
+
+uint32_t ceil_div(uint32_t numerator, uint32_t denominator) {
+    return (numerator + denominator - 1) / denominator;
+}
+
+/**
+ * Generate a new process ID (PID) for the next process.
+ * 
+ * @return New PID value
+ */
+uint32_t process_generate_new_pid(int32_t index) {
+    return (uint32_t) index;
+}
+
+// Static buffer for loading executables
+static uint8_t process_load_buffer[0x10000]; // 1MB buffer
+
+int32_t process_create_user_process(struct EXT2DriverRequest request) {
+    // copy filename
+    char filename[256];
+    strncpy(filename, request.name, request.name_len);
+    int32_t retcode = PROCESS_CREATE_SUCCESS;
+    int32_t p_index = -1; // Initialize to invalid index
+    struct PageDirectory *old_page_dir = NULL;
+    bool page_dir_switched = false;
+    
+    if (process_manager_state.active_process_count >= PROCESS_COUNT_MAX) {
+        retcode = PROCESS_CREATE_FAIL_MAX_PROCESS_EXCEEDED;
+        goto exit_cleanup;
+    }
+
+    // Ensure entrypoint is not located at kernel's section at higher half
+    if ((uint32_t) request.buf >= KERNEL_VIRTUAL_ADDRESS_BASE) {
+        retcode = PROCESS_CREATE_FAIL_INVALID_ENTRYPOINT;
+        goto exit_cleanup;
+    }
+
+    // Check whether memory is enough for the executable and additional frame for user stack
+    uint32_t page_frame_count_needed = ceil_div(request.buffer_size, PAGE_FRAME_SIZE) + 1;
+    if (!paging_allocate_check(page_frame_count_needed) || page_frame_count_needed > PROCESS_PAGE_FRAME_COUNT_MAX) {
+        retcode = PROCESS_CREATE_FAIL_NOT_ENOUGH_MEMORY;
+        goto exit_cleanup;
+    }
+
+    // Process PCB 
+    p_index = process_list_get_inactive_index();
+    if (p_index >= PROCESS_COUNT_MAX) {
+        retcode = PROCESS_CREATE_FAIL_MAX_PROCESS_EXCEEDED;
+        goto exit_cleanup;
+    }
+    
+    struct ProcessControlBlock *new_pcb = &(_process_list[p_index]);
+    
+    // Mark process as active immediately to prevent race conditions
+    process_manager_state.is_process_active[p_index] = true;
+    process_manager_state.active_process_count++;
+    
+    memset(new_pcb, 0, sizeof(struct ProcessControlBlock));
+    
+    // 1. Load executable to kernel buffer FIRST (before any page directory operations)
+    struct EXT2DriverRequest load_request = request;
+    load_request.buf = process_load_buffer;
+    int8_t read_result = read(load_request);
+    if (read_result != 0) {
+        retcode = PROCESS_CREATE_FAIL_FS_READ_FAILURE;
+        goto exit_cleanup;
+    }
+    
+    // 2. Create new page directory
+    new_pcb->context.page_directory_virtual_addr = paging_create_new_page_directory();
+    if (!new_pcb->context.page_directory_virtual_addr) {
+        retcode = PROCESS_CREATE_FAIL_NOT_ENOUGH_MEMORY;
+        goto exit_cleanup;
+    }
+    
+    // 3. Switch to new page directory temporarily
+    old_page_dir = paging_get_current_page_directory_addr();
+    paging_use_page_directory(new_pcb->context.page_directory_virtual_addr);
+    page_dir_switched = true;
+    
+    // 4. Allocate virtual memory for process
+    for (uint32_t i = 0; i < page_frame_count_needed; i++) {
+        void *virtual_addr = (void*)(i * PAGE_FRAME_SIZE);
+        if (!paging_allocate_user_page_frame(new_pcb->context.page_directory_virtual_addr, virtual_addr)) {
+            retcode = PROCESS_CREATE_FAIL_NOT_ENOUGH_MEMORY;
+            goto exit_cleanup;
+        }
+        new_pcb->memory.virtual_addr_used[i] = virtual_addr;
+        new_pcb->memory.page_frame_used_count++;
+    }
+    
+    // 5. Copy executable from kernel buffer to virtual address 0
+    memcpy((void*)0x0, process_load_buffer, request.buffer_size);
+    
+    // 6. Setup initial context
+    memset(&new_pcb->context.cpu, 0, sizeof(struct CPURegister));
+    new_pcb->context.eip = 0x0; // Entry point at virtual address 0
+    new_pcb->context.eflags = CPU_EFLAGS_BASE_FLAG | CPU_EFLAGS_FLAG_INTERRUPT_ENABLE;
+    
+    // Setup segment registers for user mode (with user privilege level 3)
+    new_pcb->context.cpu.segment.ds = GDT_USER_DATA_SEGMENT_SELECTOR | 0x3;
+    new_pcb->context.cpu.segment.es = GDT_USER_DATA_SEGMENT_SELECTOR | 0x3;
+    new_pcb->context.cpu.segment.fs = GDT_USER_DATA_SEGMENT_SELECTOR | 0x3;
+    new_pcb->context.cpu.segment.gs = GDT_USER_DATA_SEGMENT_SELECTOR | 0x3;
+    
+    // Setup stack pointer to end of allocated virtual memory (grows downward)
+    new_pcb->context.cpu.stack.esp = (page_frame_count_needed * PAGE_FRAME_SIZE) - 4;
+    new_pcb->context.cpu.stack.ebp = new_pcb->context.cpu.stack.esp;
+    
+    // 7. Setup metadata
+    new_pcb->metadata.pid = process_generate_new_pid(p_index);
+    new_pcb->metadata.state = READY;
+    new_pcb->metadata.active = true;
+    strncpy(new_pcb->metadata.name, filename,sizeof(new_pcb->metadata.name));
+    new_pcb->metadata.name[sizeof(new_pcb->metadata.name) - 1] = '\0'; // Ensure null-termination
+    
+    // 8. Restore kernel page directory
+    paging_use_page_directory(old_page_dir);
+    page_dir_switched = false;
+    
+    return PROCESS_CREATE_SUCCESS;
+
+exit_cleanup:
+    // Restore page directory first if it was switched
+    if (page_dir_switched && old_page_dir) {
+        paging_use_page_directory(old_page_dir);
+    }
+    
+    // Cleanup on error
+    if (p_index >= 0 && p_index < PROCESS_COUNT_MAX) {
+        struct ProcessControlBlock *pcb = &(_process_list[p_index]);
+        
+        // Free allocated page frames
+        for (uint32_t i = 0; i < pcb->memory.page_frame_used_count; i++) {
+            if (pcb->memory.virtual_addr_used[i] != NULL) {
+                paging_free_user_page_frame(pcb->context.page_directory_virtual_addr, 
+                                           pcb->memory.virtual_addr_used[i]);
+            }
+        }
+        
+        // Free page directory
+        if (pcb->context.page_directory_virtual_addr) {
+            paging_free_page_directory(pcb->context.page_directory_virtual_addr);
+        }
+        
+        // Reset PCB
+        memset(pcb, 0, sizeof(struct ProcessControlBlock));
+        
+        // Mark process as inactive
+        process_manager_state.is_process_active[p_index] = false;
+        process_manager_state.active_process_count--;
+    }
+    
+    return retcode;
+}
+
+bool process_destroy(uint32_t pid) {
+    if (pid >= PROCESS_COUNT_MAX || !process_manager_state.is_process_active[pid]) {
+        return false; // Invalid PID
+    }
+
+    struct ProcessControlBlock* pcb = &_process_list[pid];
+
+    // Change state to BLOCKED before destroy (if needed)
+    if (pcb->metadata.state == RUNNING) {
+        pcb->metadata.state = BLOCK;
+    }
+
+    // Switch to kernel page directory to safely unmap process memory
+    struct PageDirectory* current_pd = paging_get_current_page_directory_addr();
+
+    // Free all used memory pages
+    for (uint32_t i = 0; i < pcb->memory.page_frame_used_count; i++) {
+        if (pcb->memory.virtual_addr_used[i] != NULL) {
+            paging_free_user_page_frame(pcb->context.page_directory_virtual_addr, pcb->memory.virtual_addr_used[i]);
+            pcb->memory.virtual_addr_used[i] = NULL;
+        }
+    }
+
+    // Free page directory
+    if (pcb->context.page_directory_virtual_addr != NULL) {
+        paging_free_page_directory(pcb->context.page_directory_virtual_addr);
+        pcb->context.page_directory_virtual_addr = NULL;
+    }
+
+    // Reset PCB
+    memset(pcb, 0, sizeof(struct ProcessControlBlock));
+
+    // Mark process as inactive
+    process_manager_state.is_process_active[pid] = false;
+    process_manager_state.active_process_count--;
+
+    // Restore original page directory
+    paging_use_page_directory(current_pd);
+
+    return true;
+}
+
 
 void getActivePCB(struct ProcessControlBlock* ptr, int* count) {
     *count = 0;
@@ -35,198 +236,4 @@ void getActivePCB(struct ProcessControlBlock* ptr, int* count) {
             (*count)++;
         }
     }
-}
-
-int get_inactive_process_index() {
-    for (int i = 0; i < PROCESS_COUNT_MAX; i++) {
-        if (!_process_list[i].metadata.active) return i;
-    }
-    return -1;
-}
-
-uint32_t generate_new_pid() {
-    return ++process_manager_state.total_pid;
-}
-
-uint32_t ceil_div(uint32_t a,uint32_t b){
-    if (b == 0) {
-        return 0;
-    }
-
-    uint32_t result = a / b;
-
-    if (a % b != 0) {
-        result++;
-    }
-
-    return result;
-}
-
-bool release_memory(struct ProcessControlBlock* pcb) {
-    for (uint32_t i = 0; i < pcb->memory.page_frame_used_count; i++) {
-        void* addr = pcb->memory.virtual_addr_used[i];
-        paging_free_user_page_frame(pcb->context.page_directory_virtual_addr, addr);
-        pcb->memory.virtual_addr_used[i] = NULL;
-    }
-
-    struct PageDirectory* current_pd = paging_get_current_page_directory_addr();
-    paging_use_page_directory(pcb->context.page_directory_virtual_addr);
-    paging_free_page_directory(pcb->context.page_directory_virtual_addr);
-    if (current_pd != pcb->context.page_directory_virtual_addr) {
-        paging_use_page_directory(current_pd);
-    }
-
-    pcb->memory.page_frame_used_count = 0;
-    return true;
-}
-
-// Tambahkan helper function untuk print integer
-void puts_22_integer(int number) {
-    char buffer[20];
-    int i = 0;
-    if (number == 0) {
-        puts_22("0", 0xF);
-        return;
-    }
-    
-    if (number < 0) {
-        puts_22("-", 0xF);
-        number = -number;
-    }
-    
-    do {
-        buffer[i++] = '0' + (number % 10);
-        number /= 10;
-    } while (number != 0);
-
-    buffer[i] = '\0';
-
-    int len = i;
-    for (int j = 0; j < len / 2; j++) {
-        char temp = buffer[j];
-        buffer[j] = buffer[len - j - 1];
-        buffer[len - j - 1] = temp;
-    }
-    puts_22(buffer, 0xF);
-}
-
-void puts_22_hex(uint32_t value) {
-    char buffer[12] = "0x";
-    char hex_chars[] = "0123456789ABCDEF";
-    
-    for (int i = 7; i >= 0; i--) {
-        buffer[2 + (7-i)] = hex_chars[(value >> (i * 4)) & 0xF];
-    }
-    buffer[10] = '\0';
-    puts_22(buffer, 0xF);
-}
-
-int32_t process_create_user_process(struct EXT2DriverRequest request) {
-    char filename[1024];
-    for(int i = 0; i < request.name_len && i < 1023; i++) {
-        filename[i] = request.name[i];
-    }
-    
-    if (process_manager_state.active_process_count >= PROCESS_COUNT_MAX) {
-        return PROCESS_CREATE_FAIL_MAX_PROCESS_EXCEEDED;
-    }
-    
-    if ((uint32_t)request.buf >= KERNEL_VIRTUAL_ADDRESS_BASE) {
-
-        return PROCESS_CREATE_FAIL_INVALID_ENTRYPOINT;
-    }
-
-    int32_t index = get_inactive_process_index();
-    if (index == -1) {
-        return PROCESS_CREATE_FAIL_MAX_PROCESS_EXCEEDED;
-    }
-
-
-    uint32_t pages_needed = ceil_div(request.buffer_size + PAGE_FRAME_SIZE, PAGE_FRAME_SIZE);
-
-    
-    if (pages_needed > PROCESS_PAGE_FRAME_COUNT_MAX || !paging_allocate_check(pages_needed)) {
-        return PROCESS_CREATE_FAIL_NOT_ENOUGH_MEMORY;
-    }
-
-    struct ProcessControlBlock* pcb = &_process_list[index];
-    memset(pcb, 0, sizeof(struct ProcessControlBlock));
-    
-    
-    pcb->metadata.active = true;
-    pcb->metadata.cur_state = READY;
-
-    // copy requeest to local
-    struct EXT2DriverRequest local_request = request;
-    local_request.name = filename;
-
-
-    struct PageDirectory* current_pd = paging_get_current_page_directory_addr();
-    pcb->context.page_directory_virtual_addr = paging_create_new_page_directory();
-    paging_use_page_directory(pcb->context.page_directory_virtual_addr);
-
-    for (uint32_t i = 0; i < pages_needed; i++) {
-        void* addr = request.buf + i * PAGE_FRAME_SIZE;
-        paging_allocate_user_page_frame(pcb->context.page_directory_virtual_addr, addr);
-        // paging_allocate_user_page_frame(
-        pcb->memory.virtual_addr_used[i] = addr;
-    }
-
-    pcb->memory.page_frame_used_count = pages_needed;
-
-    int8_t read_ret = read(local_request);
-
-    if (read_ret != 0) {
-        return PROCESS_CREATE_FAIL_FS_READ_FAILURE;
-    }
-
-    paging_use_page_directory(current_pd);
-
-    pcb->context.eip = (uint32_t)request.buf;
-    
-    pcb->context.eflags = CPU_EFLAGS_BASE_FLAG | CPU_EFLAGS_FLAG_INTERRUPT_ENABLE;
-
-    uint16_t seg = GDT_USER_DATA_SEGMENT_SELECTOR | 0x3; // User data segment, RPL=3
-    pcb->context.cpu.segment.ds = seg;
-    pcb->context.cpu.segment.es = seg;
-    pcb->context.cpu.segment.fs = seg;
-    pcb->context.cpu.segment.gs = seg;
-
-    pcb->context.cpu.stack.esp = 0x400000 - 4;
-    pcb->context.cpu.stack.ebp = 0x400000 - 4;
-    // puts_22("Stack pointer: ", 0xF);
-    // puts_22_hex(pcb->context.cpu.stack.esp);
-    // puts_22("\n", 0xF);
-    
-    process_manager_state.active_process_count++;
-    // set info
-    pcb->metadata.pid = index;
-    strncpy(pcb->metadata.name, filename, sizeof(pcb->metadata.name) - 1);
-    pcb->metadata.name[sizeof(pcb->metadata.name) - 1] = '\0'; // pastikan null-terminated
-    
-    // puts_22("Process created successfully! Active processes: ", 0xA);
-    // puts_22_integer(process_manager_state.active_process_count);
-    // puts_22("\n", 0xA);
-    
-    return PROCESS_CREATE_SUCCESS;
-}
-
-struct ProcessControlBlock* process_get_current_running_pcb_pointer(void) {
-    return process_manager_state.cur_idx == -1 ? NULL : &_process_list[process_manager_state.cur_idx];
-}
-
-bool process_destroy(uint32_t pid) {
-    for (int i = 0; i < PROCESS_COUNT_MAX; i++) {
-        if (_process_list[i].metadata.pid == pid && _process_list[i].metadata.active) {
-            release_memory(&_process_list[i]);
-            _process_list[i].metadata.active = false;
-            process_manager_state.active_process_count--;
-
-            if (process_manager_state.active_process_count == 0) {
-                asm volatile("outw %0, %1" : : "a"((uint16_t)0x2000), "Nd"((uint16_t)0x604));
-            }
-            return true;
-        }
-    }
-    return false;
 }

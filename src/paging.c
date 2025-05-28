@@ -30,7 +30,10 @@ __attribute__((aligned(0x1000))) struct PageDirectory _paging_kernel_page_direct
 };
 
 static struct PageManagerState page_manager_state = {
-    .page_frame_map = {[0 ... PAGE_FRAME_MAX_COUNT-1] = false},
+    .page_frame_map = {
+        [0] = true, // 0 is reserved for kernel higher half
+        [1 ... PAGE_FRAME_MAX_COUNT-1] = false // All other frames are free
+    },
     .free_page_frame_count = 32
     // TODO: Fill in if needed ...
 };

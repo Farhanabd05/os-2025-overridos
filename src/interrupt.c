@@ -1,10 +1,12 @@
 #include "header/cpu/portio.h"
 #include "header/cpu/interrupt.h"
 #include "header/driver/keyboard.h"
+#include "header/memory/paging.h"
 #include "header/text/framebuffer.h"
 #include "header/filesystem/ext2.h"
 #include "header/process/process.h"
 #include "header/process/scheduler.h"
+#include <stdint.h>
 
 struct TSSEntry _interrupt_tss_entry = {
     .ss0  = GDT_KERNEL_DATA_SEGMENT_SELECTOR,
@@ -83,14 +85,14 @@ void main_interrupt_handler(struct InterruptFrame frame)
         syscall(frame);
         break;
     case (PIC1_OFFSET + IRQ_TIMER):
-        struct Context ctx = {
-            .cpu    = frame.cpu,
+        scheduler_save_context_to_current_running_pcb((struct Context) {
+            .cpu = frame.cpu,
+            .eip = frame.int_stack.eip,
             .eflags = frame.int_stack.eflags,
-            .eip    = frame.int_stack.eip,
-        };
-        scheduler_save_context_to_current_running_pcb(ctx);
+            .page_directory_virtual_addr = paging_get_current_page_directory_addr()
+        });
         /* WAJIB: beri tahu PIC bahwa IRQ0 sudah selesai */
-        pic_ack( IRQ_TIMER);
+        pic_ack(IRQ_TIMER);
         scheduler_switch_to_next_process();
         break;
     case  PAGE_FAULT:

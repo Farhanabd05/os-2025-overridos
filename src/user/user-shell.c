@@ -65,10 +65,10 @@ void ps(){
     for(int i=0;i<countActive;i++){
         puts_2_integer(list_pcb[i].metadata.pid);
         puts_2("     ",0xF);
-        puts_2(list_pcb[i].metadata.name,0xF);
-        if(list_pcb[i].metadata.cur_state==READY){
+        puts_2(list_pcb[i].metadata.name, 0XF);
+        if(list_pcb[i].metadata.state==READY){
             puts_2("   READY",0xF);
-        }else if(list_pcb[i].metadata.cur_state==RUNNING){
+        }else if(list_pcb[i].metadata.state==RUNNING){
             puts_2("   RUNNING",0xF);
         }else{
             puts_2("   BLOCKED",0xF);
@@ -421,6 +421,7 @@ static void do_cp(const char *src, const char *dst) {
 }
 
 void kill(char* pidStr){
+    
     int pid = string_to_int(pidStr);
     struct ProcessControlBlock list_pcb[PROCESS_COUNT_MAX];
     int countActive = 0;
