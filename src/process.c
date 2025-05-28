@@ -201,6 +201,8 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
     process_manager_state.active_process_count++;
     // set info
     pcb->metadata.pid = index;
+    strncpy(pcb->metadata.name, filename, sizeof(pcb->metadata.name) - 1);
+    pcb->metadata.name[sizeof(pcb->metadata.name) - 1] = '\0'; // pastikan null-terminated
     
     // puts_22("Process created successfully! Active processes: ", 0xA);
     // puts_22_integer(process_manager_state.active_process_count);
