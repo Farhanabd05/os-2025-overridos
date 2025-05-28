@@ -36,7 +36,7 @@ void framebuffer_write(uint8_t row, uint8_t col, char c, uint8_t fg, uint8_t bg)
 }
 
 void framebuffer_clear(void) {
-    for (int i = 0; i < HEIGHT; ++i) {
+    for (int i = 0; i < 20; ++i) { // Clear only rows 0 to 19
         for (int j = 0; j < WIDTH; ++j) {
             framebuffer_write(i, j, 0x00, cyan, black);
         }
@@ -44,7 +44,7 @@ void framebuffer_clear(void) {
     framebuffer_state.row = 0;
     framebuffer_state.col = 0;
 
-    framebuffer_set_cursor(0, 0);
+    framebuffer_set_cursor(0, 0); // Reset cursor to the top-left corner
 }
 
 void print_string(const char* str, int row, int col, uint8_t fg, uint8_t bg) {
@@ -75,20 +75,16 @@ void print_number(uint32_t num, int row, int col, uint8_t fg, uint8_t bg) {
     }
 }
 
-void framebuffer_scrollup(){
-
-    int row = 0;
-    
-    for(row = 0; row < HEIGHT-1; row++){
+void framebuffer_scrollup() {
+    for (int row = 0; row < 19; row++) { // Scroll only rows 0 to 19
         uint16_t* upper_row = (uint16_t*)(FRAMEBUFFER_MEMORY_OFFSET) + (row * WIDTH);
         uint16_t* lower_row = (uint16_t*)(FRAMEBUFFER_MEMORY_OFFSET) + ((row + 1) * WIDTH);
-
         memcpy(upper_row, lower_row, WIDTH * sizeof(uint16_t));
     }
 
-    uint16_t* last_row = (uint16_t*)(FRAMEBUFFER_MEMORY_OFFSET) + (HEIGHT-1 * WIDTH);
-    memset(last_row, 0, WIDTH * sizeof(uint16_t)); // Clear last row
-
+    // Clear row 19 (last row of the scrollable area)
+    uint16_t* last_row = (uint16_t*)(FRAMEBUFFER_MEMORY_OFFSET) + (19 * WIDTH);
+    memset(last_row, 0, WIDTH * sizeof(uint16_t));
 }
 
 void framebuffer_newline()
