@@ -556,8 +556,17 @@ static void do_mv(const char *src, const char *dst) {
         user_syscall(PUTS, (uint32_t)"[cp] dst_buf NULL\n", 18, red);
         return;
     }
+
     if (is_directory(src)) {
-        if (is_directory(dst)) {
+        if (strlen(dst) == 2 && dst[0] == '.' && dst[1] == '.') {
+           if (!ext2_move_dir_to_parent_of_current_dir(current_dir_inode, src, dst)) {
+                user_syscall(PUTS, (uint32_t)"[mv] move_dir failed\n", 23, 0xC);
+            } else {
+                user_syscall(PUTS, (uint32_t)"[mv] move_dir succeeded\n", 25, 0xA);
+            }
+            return;
+        }
+        else if (is_directory(dst)) {
             // Jika keduanya direktori, kita bisa langsung rename
             // rename src ke dst
             if (!ext2_move_dir(current_dir_inode, src, dst)) {
@@ -578,8 +587,16 @@ static void do_mv(const char *src, const char *dst) {
     }
 
     if (is_file(src)) {
-        // Jika keduanya file, kita bisa langsung copy
-        if (is_directory(dst)) {
+        // jika dst adalah parent dari parent si src
+        if (strlen(dst) == 2 && dst[0] == '.' && dst[1] == '.') {
+           if (!ext2_move_file_to_parent_of_current_dir(current_dir_inode, src, dst)) {
+                user_syscall(PUTS, (uint32_t)"[mv] move_file failed\n", 23, 0xC);
+            } else {
+                user_syscall(PUTS, (uint32_t)"[mv] move_file succeeded\n", 25, 0xA);
+            }
+            return;
+        }
+        else if (is_directory(dst)) {
             // Jika src adalah file dan dst adalah direktori, kita copy ke dst/src
             // tambahkan file ke dir yang dipilih
             // cari nomor inode dari dst
@@ -653,6 +670,7 @@ static void do_mv(const char *src, const char *dst) {
 
             do_rm(src); // hapus file src setelah copy
         } else {
+            // Jika keduanya file, kita bisa langsung rename
             do_cp(src, dst);
             do_rm(src);
         }

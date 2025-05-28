@@ -1,5 +1,6 @@
 #include "header/filesystem/ext2.h"
 #include "header/driver/disk.h"
+#include <string.h>
 
 const uint8_t fs_signature[BLOCK_SIZE] = {
     'C', 'o', 'u', 'r', 's', 'e', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ',  ' ',
@@ -1887,6 +1888,340 @@ bool ext2_move_dir(uint32_t parent_inode,
     compact_directory(parent_inode);
     
     // 13. Sync metadata
+    sync_metadata();
+    
+    return true;
+}
+
+bool ext2_move_dir_to_parent_of_current_dir(uint32_t current_dir_inode, const char* src, const char* dst){
+    (void)current_dir_inode;
+    (void)src;
+    (void)dst;
+
+        // ✅ QUICK FIX: Manual check dan re-init bgdtCache jika perlu
+    if (bgdtCache.table[0].bg_inode_table == 0) {
+        // Re-initialize bgdtCache
+        struct BlockBuffer buf;
+        read_blocks(&buf, 2, 1);
+        memcpy(&bgdtCache, buf.buf, sizeof(bgdtCache));
+        
+        // Jika masih 0, berarti filesystem corrupt atau belum dibuat
+        if (bgdtCache.table[0].bg_inode_table == 0) {
+            return false;
+        }
+    }
+    
+    // Debug: cek nilai parent_inode
+    if (current_dir_inode == 0 || current_dir_inode > 1000) {
+        return false;
+    }
+    
+    // 1. Validasi parent directory
+    uint32_t parent_bgd   = inode_to_bgd(current_dir_inode);
+    uint32_t parent_local = inode_to_local(current_dir_inode);
+    
+    if (parent_bgd >= GROUPS_COUNT) {
+        return false;
+    }
+    
+    uint32_t itb = bgdtCache.table[parent_bgd].bg_inode_table;
+    if (itb == 0) {
+        return false;
+    }
+    
+    uint32_t block_index = itb + (parent_local / INODES_PER_TABLE);
+    if (block_index == 0 || block_index > 10000) {
+        return false;
+    }
+    
+    struct BlockBuffer buf;
+    read_blocks(&buf, block_index, 1);
+    struct EXT2Inode *parent_node = &((struct EXT2Inode*)buf.buf)[parent_local % INODES_PER_TABLE];
+    
+    if (parent_node->i_mode == 0 || parent_node->i_mode == 0xFFFF) {
+        return false;
+    }
+    
+    if ((parent_node->i_mode & EXT2_S_IFDIR) == 0) {
+        return false;
+    }
+    
+    if (parent_node->i_size == 0 || parent_node->i_size > BLOCK_SIZE * 16) {
+        return false;
+    }
+    
+    // 2. Cari source directory dalam parent
+    struct BlockBuffer bl[2] = {0};
+    struct EXT2DriverRequest req = {
+        .buf = bl,
+        .parent_inode = current_dir_inode,
+        .buffer_size = BLOCK_SIZE * BLOCK_COUNT,
+        .name_len = 1,
+        .name = "."
+    };
+    
+    if (read_directory(&req) != 0) return false;
+    
+    // uint32_t src_entry_offset = 0;
+    struct EXT2DirectoryEntry *src_entry = NULL;
+    bool found_src = false;
+    
+    uint32_t offset = get_dir_first_child_offset(req.buf);
+    while (offset < BLOCK_SIZE * BLOCK_COUNT) {
+        struct EXT2DirectoryEntry *entry = get_directory_entry(req.buf, offset);
+        if (entry->rec_len ==  0) break;
+        
+        if (entry->inode != 0 && 
+            entry->name_len == strlen(src) &&
+            strncmp(get_entry_name(entry), src, strlen(src)) == 0) {
+            src_entry = entry;
+            // src_entry_offset = offset;
+            found_src = true;
+            break;
+        }
+        offset += entry->rec_len;
+    }
+    
+    if (!found_src) return false;
+    
+    // Validasi bahwa src adalah direktori
+    if (src_entry->file_type != EXT2_FT_DIR) {
+        return false;
+    }
+    // cari inode dari si parent  dari current_dir_inode
+    uint32_t parent_inode = 0;
+    struct BlockBuffer parent_bl = {0};
+    struct EXT2DriverRequest parent_req = {
+        .buf          = &parent_bl,
+        .name         = "..",
+        .name_len     = 2, // ".." has length 2
+        .parent_inode = current_dir_inode,
+        .buffer_size  = BLOCK_SIZE * BLOCK_COUNT
+    };
+    if (read_directory(&parent_req) != 0) {
+        // user_syscall(PUTS, (uint32_t)"[mv] READ_DIR error\n", 21, red);
+        return false;
+    }
+    // ambil inode dari direktori parent
+    struct EXT2DirectoryEntry *parent_entry = get_directory_entry(&parent_bl, 0);
+    if (!parent_entry || parent_entry->inode == 0) {
+        // user_syscall(PUTS, (uint32_t)"[mv] parent directory not found\n", 31, red);
+        return false;
+    }
+    parent_inode = parent_entry->inode;
+    // write src ke parent_inode
+    struct EXT2DriverRequest write_req = {
+        .buf = NULL,
+        .name = (char *)src,
+        .name_len = strlen(src),
+        .parent_inode = parent_inode,
+        .buffer_size = 0,
+        .is_directory = true
+    };
+    write(&write_req);
+
+    // delete src dari current_dir_inode
+    struct EXT2DirectoryEntry *delete_entry = NULL;
+    offset = get_dir_first_child_offset(req.buf);
+    while (offset < BLOCK_SIZE * BLOCK_COUNT) {
+        struct EXT2DirectoryEntry *entry = get_directory_entry(req.buf, offset);
+        if (entry->rec_len == 0) break;
+        
+        if (entry->inode != 0 && 
+            entry->name_len == strlen(src) &&
+            strncmp(get_entry_name(entry), src, strlen(src)) == 0) {
+            delete_entry = entry;
+            break;
+        }
+        offset += entry->rec_len;
+    }
+    if (delete_entry) {
+        // Mark entry as deleted
+        delete_entry->inode = 0;
+        delete_entry->rec_len = 0; // Optional: set rec_len to 0 to indicate deletion
+        // Write back the updated directory block
+        struct BlockBuffer writeBuf = {0};
+        memcpy(writeBuf.buf, req.buf, BLOCK_SIZE);
+        write_blocks(&writeBuf, parent_node->i_block[0], 1);
+    } else {
+        // user_syscall(PUTS, (uint32_t)"[mv] source directory not found in current dir\n", 44, red);
+        return false;
+    }
+    // Update parent pointer di src directory ("..") untuk menunjuk ke parent_inode
+    uint32_t src_inode = src_entry->inode;
+    uint32_t src_bgd = inode_to_bgd(src_inode);
+    uint32_t src_local = inode_to_local(src_inode);
+    uint32_t src_itb = bgdtCache.table[src_bgd].bg_inode_table;
+    uint32_t src_block_index = src_itb + (src_local / INODES_PER_TABLE);
+    struct BlockBuffer src_inode_buf;
+    read_blocks(&src_inode_buf, src_block_index, 1);
+    struct EXT2Inode *src_dir_node = &((struct EXT2Inode*)src_inode_buf.buf)[src_local % INODES_PER_TABLE];
+    // Baca directory block dari src untuk update ".."
+    struct BlockBuffer src_dir_buf;
+    read_blocks(&src_dir_buf, src_dir_node->i_block[0], 1);
+    // Update ".." entry untuk menunjuk ke parent_inode
+    struct EXT2DirectoryEntry *dot_entry = (struct EXT2DirectoryEntry *)src_dir_buf.buf;
+    struct EXT2DirectoryEntry *dotdot_entry = get_next_directory_entry(dot_entry);
+    if (dotdot_entry && dotdot_entry->name_len == 2) {
+        dotdot_entry->inode = parent_inode;
+        write_blocks(&src_dir_buf, src_dir_node->i_block[0], 1);
+    } else {
+        // user_syscall(PUTS, (uint32_t)"[mv] '..' entry not found in source directory\n", 44, red);
+        return false;
+    }
+    // 9. Hapus entry dari source parent directory
+    src_entry->inode = 0;
+    // Tulis kembali source parent directory
+    struct BlockBuffer src_write_buf = {0};
+    memcpy(src_write_buf.buf, req.buf, BLOCK_SIZE); 
+    write_blocks(&src_write_buf, parent_node->i_block[0], 1);
+    // 10. Update directory counts
+    uint32_t src_bgd2 = inode_to_bgd(src_inode);
+    if (src_bgd2 != parent_bgd) {
+        bgdtCache.table[src_bgd2].bg_used_dirs_count--;
+        bgdtCache.table[parent_bgd].bg_used_dirs_count++;
+    }
+    // 11. Lakukan compaction pada source parent directory
+    compact_directory(current_dir_inode);
+    // 12. Sync metadata
+    sync_metadata();
+    // user_syscall(PUTS, (uint32_t)"[mv] Directory moved successfully\n", 34, green);
+    return true;
+}
+            
+bool ext2_move_file_to_parent_of_current_dir(uint32_t current_dir_inode, const char* src, const char* dst){
+    (void)dst;
+    // ✅ QUICK FIX: Manual check dan re-init bgdtCache jika perlu
+    if (bgdtCache.table[0].bg_inode_table == 0) {
+        // Re-initialize bgdtCache
+        struct BlockBuffer buf;
+        read_blocks(&buf, 2, 1);
+        memcpy(&bgdtCache, buf.buf, sizeof(bgdtCache));
+        
+        // Jika masih 0, berarti filesystem corrupt atau belum dibuat
+        if (bgdtCache.table[0].bg_inode_table == 0) {
+            return false;
+        }
+    }
+    
+    // Debug: cek nilai parent_inode
+    if (current_dir_inode == 0 || current_dir_inode > 1000) {
+        return false;
+    }
+    
+    // 1. Validasi current directory
+    uint32_t current_bgd   = inode_to_bgd(current_dir_inode);
+    uint32_t current_local = inode_to_local(current_dir_inode);
+    
+    if (current_bgd >= GROUPS_COUNT) {
+        return false;
+    }
+    
+    uint32_t itb = bgdtCache.table[current_bgd].bg_inode_table;
+    if (itb == 0) {
+        return false;
+    }
+    
+    uint32_t block_index = itb + (current_local / INODES_PER_TABLE);
+    if (block_index == 0 || block_index > 10000) {
+        return false;
+    }
+    
+    struct BlockBuffer buf;
+    read_blocks(&buf, block_index, 1);
+    struct EXT2Inode *current_node = &((struct EXT2Inode*)buf.buf)[current_local % INODES_PER_TABLE];
+    
+    if (current_node->i_mode == 0 || current_node->i_mode == 0xFFFF) {
+        return false;
+    }
+    
+    if ((current_node->i_mode & EXT2_S_IFDIR) == 0) {
+        return false;
+    }
+    
+    if (current_node->i_size == 0 || current_node->i_size > BLOCK_SIZE * 16) {
+        return false;
+    }
+    
+    // 2. Baca file dari current directory
+    struct BlockBuffer file_buf[BLOCK_COUNT] = {0};
+    struct EXT2DriverRequest read_req = {
+        .buf           = file_buf,
+        .name          = (char*)src,
+        .name_len      = strlen(src),
+        .parent_inode  = current_dir_inode,
+        .buffer_size   = BLOCK_SIZE * BLOCK_COUNT,
+        .is_directory  = false
+    };
+    
+    if (read(read_req) != 0) {
+        return false; // File tidak ditemukan atau tidak bisa dibaca
+    }
+    
+    // 3. Cari parent inode dari current directory
+    struct BlockBuffer parent_bl = {0};
+    struct EXT2DriverRequest parent_req = {
+        .buf          = &parent_bl,
+        .name         = "..",
+        .name_len     = 2,
+        .parent_inode = current_dir_inode,
+        .buffer_size  = BLOCK_SIZE * BLOCK_COUNT
+    };
+    
+    if (read_directory(&parent_req) != 0) {
+        return false;
+    }
+    
+    // Ambil inode dari direktori parent
+    struct EXT2DirectoryEntry *parent_entry = get_directory_entry(&parent_bl, 0);
+    if (!parent_entry || parent_entry->inode == 0) {
+        return false;
+    }
+    uint32_t parent_inode = parent_entry->inode;
+    
+    // 4. Tulis file ke parent directory
+    struct EXT2DriverRequest write_req = {
+        .buf           = file_buf,
+        .name          = (char*)src,
+        .name_len      = strlen(src),
+        .parent_inode  = parent_inode,
+        .buffer_size   = read_req.buffer_size, // Gunakan ukuran file yang dibaca
+        .is_directory  = false
+    };
+    
+    if (write(&write_req) != 0) {
+        return false; // Gagal menulis ke parent directory
+    }
+    
+    // 5. Hapus file dari current directory
+    struct EXT2DriverRequest delete_req = {
+        .buf = NULL,
+        .name = (char*)src,
+        .name_len = strlen(src),
+        .parent_inode = current_dir_inode,
+        .buffer_size = 0,
+        .is_directory = false
+    };
+    
+    if (delete(delete_req) != 0) {
+        // Jika gagal menghapus dari current dir, coba hapus dari parent dir
+        // untuk rollback operasi write
+        struct EXT2DriverRequest rollback_req = {
+            .buf = NULL,
+            .name = (char*)src,
+            .name_len = strlen(src),
+            .parent_inode = parent_inode,
+            .buffer_size = 0,
+            .is_directory = false
+        };
+        delete(rollback_req);
+        return false;
+    }
+    
+    // 6. Lakukan compaction pada current directory
+    compact_directory(current_dir_inode);
+    
+    // 7. Sync metadata
     sync_metadata();
     
     return true;
