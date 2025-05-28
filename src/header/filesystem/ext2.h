@@ -469,4 +469,7 @@ bool ext2_move_dir(uint32_t parent_inode,
                      const char *dst);
 
 int32_t get_directory_table(uint32_t inode, struct EXT2DirectoryEntry *dir_table, uint32_t max_entries);
+
+bool ext2_move_dir_to_parent_of_current_dir(uint32_t current_dir_inode, const char* src, const char* dst);
+bool ext2_move_file_to_parent_of_current_dir(uint32_t current_dir_inode, const char* src, const char* dst);
 #endif
