@@ -78,14 +78,14 @@ void print_number(uint32_t num, int row, int col, uint8_t fg, uint8_t bg) {
 void framebuffer_scrollup() {
         int row = 0;
     
-    for(row = 0; row < HEIGHT-1; row++){
+    for(row = 0; row < HEIGHT-3; row++){
         uint16_t* upper_row = (uint16_t*)(FRAMEBUFFER_MEMORY_OFFSET) + (row * WIDTH);
         uint16_t* lower_row = (uint16_t*)(FRAMEBUFFER_MEMORY_OFFSET) + ((row + 1) * WIDTH);
 
         memcpy(upper_row, lower_row, WIDTH * sizeof(uint16_t));
     }
 
-    uint16_t* last_row = (uint16_t*)(FRAMEBUFFER_MEMORY_OFFSET) + (HEIGHT-1 * WIDTH);
+    uint16_t* last_row = (uint16_t*)(FRAMEBUFFER_MEMORY_OFFSET) + (HEIGHT-3 * WIDTH);
     memset(last_row, 0, WIDTH * sizeof(uint16_t)); // Clear last row
 }
 
