@@ -23,11 +23,6 @@ int main() {
     char time_str[9];
     while (1) {
         syscaLL2(16, (uint32_t)time, 0, 0);
-        // uint32_t total_seconds = (time[0]*60*90)+(time[1]*90)+(time[2]);
-        // uint32_t equiv_seconds = total_seconds-38515;
-        // time[0] = (equiv_seconds/3600);
-        // time[1] = (equiv_seconds%3600)/60;
-        // time[2] = (equiv_seconds%3600)%60;
         time_str[0] = '0' + (time[0] / 10);
         time_str[1] = '0' + (time[0] % 10);
         time_str[2] = ':';

@@ -994,30 +994,45 @@ static void do_mv(const char *src, const char *dst) {
                         // Jika src adalah file dan dst adalah direktori, kita copy ke dst/src
             // tambahkan file ke dir yang dipilih
             // cari nomor inode dari dst
-            struct BlockBuffer bls[BLOCK_COUNT] = {0};
+            // baca daftar entry di current directory
+            struct BlockBuffer buf[BLOCK_COUNT] = {0};
             struct EXT2DriverRequest req = {
-                .buf          = bls,
-                .name         = (char*)dst,
-                .name_len     = strlen(dst),
+                .buf          = buf,
+                .name         = (char*)".",
+                .name_len     = 1,
                 .parent_inode = current_dir_inode,
                 .buffer_size  = BLOCK_SIZE * BLOCK_COUNT
             };
-            int32_t dir_ret = 0;
-            user_syscall(READ_DIR, (uint32_t)&req, (uint32_t)&dir_ret, 0);
-            if (dir_ret != 0) {
+            int32_t ret = 0;
+            user_syscall(READ_DIR,
+                         (uint32_t)&req,
+                         (uint32_t)&ret,
+                         0);
+            if (ret != 0) {
                 user_syscall(PUTS, (uint32_t)"[mv] READ_DIR error\n", 21, red);
                 return;
             }
-            // ambil inode dari direktori dst
-            struct EXT2DirectoryEntry *entry = get_directory_entry(bls, 0);
-            if (!entry || entry->inode == 0) {
-                user_syscall(PUTS, (uint32_t)"[mv] dst directory not found\n", 29, red);
+            // cari entry ".."
+            uint32_t parent_inode = 0, offset = 0;
+            struct EXT2DirectoryEntry *e;
+            while ((e = get_directory_entry(buf, offset)) != NULL) {
+                char *ename = get_entry_name(e);
+                if (e->name_len == strlen(dst) &&
+                    strncmp(dst, ename, strlen(dst)) == 0){
+                    parent_inode = e->inode;
+                    break;
+                }
+                offset += e->rec_len;
+            }
+            if (parent_inode == 0) {
+                user_syscall(PUTS, (uint32_t)"[mv] parent not found\n", 23, red);
                 return;
             }
-            uint32_t dst_inode = entry->inode;
-            
-            do_cpdir(src, dst, current_dir_inode, dst_inode);
-            do_rmdir(src); // hapus file src setelah copy
+            // copy‐recursive lalu hapus src
+            do_cpdir(src, src,
+                     current_dir_inode,
+                     parent_inode);
+            do_rmdir(src);
             return;
         }
         else {
