@@ -55,6 +55,10 @@ void puts_2_integer(int number){
     puts_2(buffer,0xF);
 }
 
+bool check_command(char *cmd) {
+    int len = strlen(cmd);
+    return (memcmp(command, cmd, len) == 0 && (command_size == len || memcmp(command + len, " ", 1) == 0));
+}
 
 void ps(){
     struct ProcessControlBlock list_pcb[PROCESS_COUNT_MAX];
@@ -704,9 +708,9 @@ static void do_mv(const char *src, const char *dst) {
 }
 
 void run_command() {
-    if (strncmp(command, "clear", 5) == 0) {
+    if (check_command("clear")) {
         user_syscall(CLEAR, 0, 0, 0);
-    } else if (strncmp(command, "ls", 2) == 0) {
+    } else if (check_command("ls")) {
         // 1) siapkan buffer dan request untuk READ_DIR
         struct BlockBuffer bls[BLOCK_COUNT] = {0};
         struct EXT2DriverRequest req = {
@@ -744,7 +748,7 @@ void run_command() {
             }
             offset += entry->rec_len;
         }
-    } else if (strncmp(command, "cat ", 4) == 0) {
+    } else if (check_command("cat")) {
         char *file = command + 4;
         uint8_t file_len = strlen(file);
 
@@ -774,10 +778,10 @@ void run_command() {
         if (len > 0) {
             user_syscall(PUTS,(uint32_t)data.buf,len,0xF);
         }
-    }  else if (strncmp(command, "mkdir ", 6) == 0) {
+    }  else if (check_command("mkdir")) {
         char *dirname = command + 6;
         do_mkdir(dirname);
-    } else if (strncmp(command, "cp ", 3) == 0) {
+    } else if (check_command("cp")) {
         // parse argumen: cp SRC DST
         char *space = strrchr(command + 3, ' ');
         if (!space) {
@@ -788,7 +792,7 @@ void run_command() {
             const char *dst = space + 1;
             do_cp(src, dst);
         }
-    }  else if (strncmp(command, "rm ", 3) == 0) {
+    }  else if (check_command("rm")) {
         // parse argumen: rm FILE
         const char *name = command + 3;
         if (*name == '\0') {
@@ -796,7 +800,7 @@ void run_command() {
         } else {
             do_rm(name);
         }
-    } else if (strncmp(command, "mv ", 3) == 0) {
+    } else if (check_command("mv")) {
         // parse argumen: mv SRC DST - hanya boleh 2 parameter
         char *args = command + 3;
         
@@ -831,16 +835,16 @@ void run_command() {
         const char *dst = space + 1;
         
         do_mv(src, dst);
-    } else if (strncmp(command, "find ", 5) == 0) {
+    } else if (check_command("find")) {
         const char *name = command + 5;
         if (*name == '\0') {
             user_syscall(PUTS, (uint32_t)"usage: find NAME EMPTY\n", 18, red);
         } else {
             do_find(name);
         }
-    } else if (strncmp(command, "cd", 2) == 0) {
+    } else if (check_command("cd")) {
         change_directory();
-    } else if (strncmp(command, "stat ", 5) == 0) {
+    } else if (check_command("stat")) {
         char *target = command + 5;
         // buang spasi depan
         while (*target == ' ') target++;
@@ -851,13 +855,13 @@ void run_command() {
         } else {
             user_syscall(PUTS, (uint32_t)"[stat] not found\n", 17, red);
         }
-    } else if (strncmp(command, "exec ",5 ) == 0) {
+    } else if (check_command("exec")) {
         exec(command + 5);
-    } else if (strncmp(command, "kill ", 5) == 0) {
+    } else if (check_command("kill")) {
         kill(command + 5);
-    }  else if (strncmp(command, "ps", 2) == 0) {
+    }  else if (check_command("ps")) {
         ps();
-    } else if (strncmp(command, "help", 4) == 0) {
+    } else if (check_command("help")) {
         user_syscall(PUTS, (uint32_t)"Available commands:\n", 20, light_cyan);
         user_syscall(PUTS, (uint32_t)"clear - Clear the screen\n", 25, light_cyan);
         user_syscall(PUTS, (uint32_t)"ls - List files in current directory\n", 38, light_cyan);
