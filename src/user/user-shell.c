@@ -1450,8 +1450,14 @@ int main(void) {
         user_syscall(WRITE, (uint32_t)&wr_req, (uint32_t)&wret, 0);
     }
     current_dir_inode = 1; // kembali ke root
+
+    // Welcome message
+    user_syscall(PUTS, (uint32_t)"Welcome to the Ext2 File System!\n", 33, light_cyan);
+    user_syscall(PUTS, (uint32_t)"Type 'help' for available commands.\n\n", 37, light_cyan);
+
     while (true) {
         user_syscall(PUTS, (uint32_t) path, path_size, light_cyan);
+        user_syscall(PUTS, (uint32_t) "$ ", 2, green);
         get_command();
         run_command();
     }
