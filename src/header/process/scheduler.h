@@ -19,12 +19,6 @@ void scheduler_init(void);
 void scheduler_save_context_to_current_running_pcb(struct Context ctx);
 
 /**
- * Handle timer interrupt and decide whether to switch process
- * This is NOT noreturn - it only triggers switch when needed
- */
-void scheduler_timer_handler(void);
-
-/**
  * Switch to next process using round-robin algorithm
  * This function does NOT return - it switches context directly
  */
