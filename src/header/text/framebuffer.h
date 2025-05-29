@@ -1,6 +1,5 @@
 #ifndef _FRAMEBUFFER_H
 #define _FRAMEBUFFER_H
-
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -35,6 +34,14 @@
 #define yellow 0x0E
 #define white 0x0F
 
+ struct FramebufferState{
+        uint8_t row; 
+        uint8_t col; 
+        uint8_t fg; 
+        uint8_t bg; 
+    
+}__attribute((packed)); 
+
 /**
  * Set framebuffer character and color with corresponding parameter values.
  * More details: https://en.wikipedia.org/wiki/BIOS_color_attributes
@@ -67,4 +74,9 @@ void print_string(const char* str, int row, int col, uint8_t fg, uint8_t bg);
 // Fungsi untuk mencetak angka ke layar
 void print_number(uint32_t num, int row, int col, uint8_t fg, uint8_t bg);
 
+void framebuffer_newline(void);
+void framebuffer_put(char c,uint8_t fg_color);
+void puts(char* c, int len,  uint8_t fg_color);
+
+void write_exact_loc(uint8_t row, uint8_t col, char c, uint8_t fg, uint8_t bg);
 #endif

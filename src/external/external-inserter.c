@@ -2,9 +2,9 @@
 #include <stdlib.h>
 #include <stdint.h>
 
-#include "header/filesystem/ext2.h"
-#include "header/driver/disk.h"
-#include "header/stdlib/string.h"
+#include "../header/filesystem/ext2.h"
+#include "../header/driver/disk.h"
+#include "../header/stdlib/string.h"
 
 // Global variable
 uint8_t *image_storage;
@@ -63,37 +63,22 @@ int main(int argc, char *argv[]) {
     char *name = argv[1];
     struct EXT2DriverRequest request;
     struct EXT2DriverRequest reqread;
-    printf("Filename : %s\n", name);
-
-    uint32_t filename_length = 0;
-
-    while(name[filename_length] != '\0') {
-        filename_length++;
-    }
-
-    printf("Filename length: %d\n", filename_length);
+    uint32_t *read_buffer = malloc(4*1024*1024);
+    printf("Filename       : %s\n", name);
+    printf("Filename length: %d\n", 5);
 
     request.buf = file_buffer;
     request.buffer_size = filesize;
     request.name = name;
-    request.name_len = filename_length;
+    request.name_len = 5;
     request.is_directory = false;
     sscanf(argv[2], "%u", &request.parent_inode);
     sscanf(argv[1], "%s", request.name);
 
     reqread = request;
-
-    uint8_t* read_buffer = malloc(4*1024*1024);
-
-    printf("the parent inode before read: %d\n",reqread.parent_inode);
     reqread.buf = read_buffer;
     int retcode = read(reqread);
-
-    printf("the retcode after read: %d\n",retcode);
-
-    bool is_replace = false;
-
-    if (retcode == 0 || !memcmp(request.name,"shell",5))
+    if (retcode == 0)
     {
         bool same = true;
         for (uint32_t i = 0; i < filesize; i++)
@@ -101,7 +86,6 @@ int main(int argc, char *argv[]) {
             if (read_buffer[i] != file_buffer[i])
             {
                 printf("not same\n");
-                is_replace = true;
                 same = false;
                 break;
             }
@@ -112,12 +96,12 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    printf("parent inode index: %d\n",request.parent_inode);
+    bool is_replace = false;
 
     retcode = write(&request);
     if (retcode == 1 && is_replace)
     {
-        retcode = delete(request);
+        retcode = delete (request);
         retcode = write(&request);
     }
     if (retcode == 0)
