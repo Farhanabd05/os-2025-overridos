@@ -821,6 +821,7 @@ static void do_rmdir(const char *dirname) {
         user_syscall(PUTS, (uint32_t)"[rmdir] Unknown error\n", 22, 0xC);
     }
 }
+
 void do_cpdir(const char *src_name,
               const char *dst_name,
               uint32_t src_parent_inode,
@@ -840,7 +841,7 @@ void do_cpdir(const char *src_name,
     if (ret != 0) {
         user_syscall(PUTS,
             (uint32_t)"[cpdir] error: src not found or not dir\n",
-            38, red);
+            40, red);
         return;
     }
     struct EXT2DirectoryEntry *src_ent = get_directory_entry(src_bufs, 0);
@@ -1162,7 +1163,7 @@ static void do_mv(const char *src, const char *dst) {
 
             // 6) laporkan hasil WRITE
             if (wret == 0) {
-                user_syscall(PUTS, (uint32_t)"[mkdir] OK\n", 10, 0xF);
+                user_syscall(PUTS, (uint32_t)"[mv] OK\n", 8, 0xF);
             } else if (wret == 1) {
                 user_syscall(PUTS, (uint32_t)"[mv] Entry dengan nama sudah ada\n", 36, 0xC);
             } else if (wret == 2) {
