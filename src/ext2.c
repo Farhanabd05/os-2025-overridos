@@ -732,7 +732,50 @@ int8_t delete(struct EXT2DriverRequest request) {
             return 1; // Bukan folder, kalalu ada mis match entry dengan flag dir
         }
         if (!is_directory_empty(entry->inode)) {
-            return 2; // Kosongan
+            // Directory is not empty, get target directory inode info
+            uint32_t target_inode = entry->inode;
+            uint32_t target_bgd = inode_to_bgd(target_inode);
+            uint32_t target_local = inode_to_local(target_inode);
+            uint32_t target_itb = bgdtCache.table[target_bgd].bg_inode_table;
+            uint32_t target_block_index = target_itb + (target_local / INODES_PER_TABLE);
+            
+            struct BlockBuffer targetInodeBuf;
+            read_blocks(&targetInodeBuf, target_block_index, 1);
+            struct EXT2Inode *target_node = &((struct EXT2Inode *)targetInodeBuf.buf)[target_local % INODES_PER_TABLE];
+            
+            // Iterate through target directory blocks, not parent directory blocks
+            for (uint32_t bi = 0; bi < target_node->i_blocks; bi++) {
+                uint32_t block_id = target_node->i_block[bi];
+                if (block_id == 0) continue;
+                struct BlockBuffer dirBuf;
+                read_blocks(&dirBuf, block_id, 1);
+                uint32_t offset = 0;
+                struct EXT2DirectoryEntry *sub_entry = (struct EXT2DirectoryEntry *)dirBuf.buf;
+                while (offset < BLOCK_SIZE) {
+                    if (sub_entry->inode != 0) {
+                        // Skip "." and ".." entries
+                        char *sub_name = get_entry_name(sub_entry);
+                        if (!(sub_entry->name_len == 1 && sub_name[0] == '.') &&
+                            !(sub_entry->name_len == 2 && sub_name[0] == '.' && sub_name[1] == '.')) {
+                            // Recursively delete subdirectory or file
+                            deallocate_node(sub_entry->inode);
+                            sub_entry->inode = 0;
+                        }
+                    }
+                    if (sub_entry->rec_len == 0) break;
+                    offset += sub_entry->rec_len;
+                    sub_entry = get_next_directory_entry(sub_entry);
+                    if (!sub_entry) break;
+                }
+                write_blocks(&dirBuf, block_id, 1);
+            }
+            // Now delete the directory itself
+            deallocate_node(entry->inode);
+            entry->inode = 0;
+            write_blocks(&targetBuf, entry_block, 1);
+            compact_directory(request.parent_inode);
+            sync_metadata();
+            return 0; // Operation successful - directory deleted
         }
     } else {
         if (entry->file_type != EXT2_FT_REG_FILE) {
