@@ -464,54 +464,76 @@ static void do_rm(const char *name) {
     }
 }
 
+static void find_in_dir(uint32_t dir_inode,
+                        const char *path_prefix,
+                        const char *target);
+
+// Entry point: call this instead of old do_find()
 static void do_find(const char *target) {
-    void *target_buf = (void*)target;
-    if (target_buf == NULL) {
-        user_syscall(PUTS, (uint32_t)"[find] target_buf NULL\n", 22, red);
+    if (!target || !*target) {
+        user_syscall(PUTS, (uint32_t)"[find] missing target\n", 22, red);
         return;
     }
-    // 1) Baca semua entry di direktori current_dir_inode
+    // Start from root inode (1) with path prefix "/"
+    find_in_dir(1, "OverridOS@/", target);
+}
+
+// Recursive helper: scans dir_inode, prints matches, descends into subdirectories
+static void find_in_dir(uint32_t dir_inode,
+                        const char *path_prefix,
+                        const char *target)
+{
     struct BlockBuffer bls[BLOCK_COUNT] = {0};
     struct EXT2DriverRequest req = {
-        .buf          = bls,
-        .name         = ".",
-        .name_len     = 1,
-        .parent_inode = current_dir_inode,
-        .buffer_size  = BLOCK_SIZE * BLOCK_COUNT
+        .buf           = bls,
+        .name          = ".",
+        .name_len      = 1,
+        .parent_inode  = dir_inode,
+        .buffer_size   = BLOCK_SIZE * BLOCK_COUNT
     };
     int32_t rc = 0;
     user_syscall(READ_DIR, (uint32_t)&req, (uint32_t)&rc, 0);
-    if (rc != 0) {
-        user_syscall(PUTS, (uint32_t)"[find] READ_DIR ERR\n", 21, red);
-        return;
-    }
+    if (rc != 0) return;  // cannot read this directory
 
-    // 2) Iterasi directory entries
-    uint8_t *dir_buf = bls[0].buf;
+    uint8_t *buf = bls[0].buf;
     uint32_t buf_size = BLOCK_SIZE * BLOCK_COUNT;
-    uint32_t offset   = get_dir_first_child_offset(dir_buf);
-    bool found = false;
+    uint32_t offset = get_dir_first_child_offset(buf);
+
     while (offset < buf_size) {
-        struct EXT2DirectoryEntry *e = get_directory_entry(dir_buf, offset);
-        if (e->rec_len == 0) {
-                break;
-        }
-        if (e->inode != 0) {
-            char *name = get_entry_name(e);
-            uint16_t len = e->name_len;
-            // 3) Jika cocok dengan target, print
-            if (len == strlen(target) &&
-                strncmp(name, target, len) == 0)
-            {
-                user_syscall(PUTS, (uint32_t)name, len, 0xF);
-                user_syscall(PUTS, (uint32_t)"\n", 1, 0xF);
-                found = true;
+        struct EXT2DirectoryEntry *e = get_directory_entry(buf, offset);
+        if (e->rec_len == 0) break;
+
+        if (e->inode) {
+            // Copy entry name into null-terminated buffer
+            char name[256];
+            memcpy(name, get_entry_name(e), e->name_len);
+            name[e->name_len] = '\0';
+
+            // Skip "." and ".."
+            if (strcmp(name, ".") != 0 && strcmp(name, "..") != 0) {
+                // Build full path: path_prefix + name
+                char fullpath[512];
+                strcpy(fullpath, path_prefix);
+                strcat(fullpath, name);
+                uint32_t len = strlen(fullpath);
+
+                // Print if matches target
+                if (strcmp(name, target) == 0) {
+                    user_syscall(PUTS, (uint32_t)fullpath, len, 0xf);
+                    user_syscall(PUTS, (uint32_t)"\n", 1, 0xf);
+                }
+
+                // If directory, recurse into it
+                if (e->file_type == EXT2_FT_DIR) {
+                    char next_prefix[512];
+                    strcpy(next_prefix, path_prefix);
+                    strcat(next_prefix, name);
+                    strcat(next_prefix, "/");
+                    find_in_dir(e->inode, next_prefix, target);
+                }
             }
         }
         offset += e->rec_len;
-    }
-    if (!found) {
-        user_syscall(PUTS, (uint32_t)"[find] not found\n", 17, red);
     }
 }
 
@@ -707,6 +729,7 @@ static void do_mv(const char *src, const char *dst) {
         return;
     }
 
+    // dir to dir (move) or dir rename
     if (is_directory(src)) {
         // 1) mv src ..  → pindahkan src ke parent dari current_dir_inode
         if (strcmp(dst, "..") == 0) {
@@ -791,6 +814,7 @@ static void do_mv(const char *src, const char *dst) {
         return;
     }
 
+    // file to file (rename) or file to dir (move)
     if (is_file(src)) {
         // jika dst adalah parent dari parent si src
         if (strlen(dst) == 2 && dst[0] == '.' && dst[1] == '.') {
