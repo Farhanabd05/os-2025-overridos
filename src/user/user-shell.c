@@ -576,6 +576,20 @@ static void do_mkdir(const char *dirname) {
     // Hitung panjang nama
     uint8_t name_len = strlen(dirname);
 
+    // valdasi nama
+    if (name_len == 0 || name_len > 254) {
+        user_syscall(PUTS, (uint32_t)"[mkdir] Nama direktori tidak valid\n", 36, 0xC);
+        return;
+    }
+
+    // cek apakah ada simbol terlarang di namanya
+    for(int i = 0; i < name_len; i++) {
+        if (dirname[i] == '/' || dirname[i] == '\0' || dirname[i] == '.' || dirname[i] == ' ' || dirname[i] == '\n' || dirname[i] == '\r') {
+            user_syscall(PUTS, (uint32_t)"[mkdir] Nama direktori mengandung simbol terlarang\n", 52, 0xC);
+            return;
+        }
+    }
+
     // Siapkan request: buffer_size = 0 → driver tahu ini direktori
     struct EXT2DriverRequest req = {
         .buf           = NULL,

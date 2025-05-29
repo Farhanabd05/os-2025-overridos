@@ -184,8 +184,8 @@ void syscall(struct InterruptFrame frame) {
             break;
         case 23:
             // Write Framebuffer without inserting to buffer terminal
-            for(int i=0;i<9;i++){
-                write_exact_loc(23,70+i,*((char*)frame.cpu.general.ebx+i),0xF,0);
+            for(int i=0;i<20;i++){
+                write_exact_loc(23,59+i,*((char*)frame.cpu.general.ebx+i),0xF,0);
             }
     }
 }

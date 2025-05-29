@@ -43,8 +43,7 @@ uint32_t process_generate_new_pid(int32_t index) {
     return (uint32_t) index;
 }
 
-// Static buffer for loading executables
-static uint8_t process_load_buffer[0x10000]; // 1MB buffer
+static uint8_t process_load_buffer[0x10000];
 
 int32_t process_create_user_process(struct EXT2DriverRequest request) {
     // copy filename
@@ -54,6 +53,8 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
     int32_t p_index = -1; // Initialize to invalid index
     struct PageDirectory *old_page_dir = NULL;
     bool page_dir_switched = false;
+
+    /////////////////// VALIDATING  ///////////////////
     
     if (process_manager_state.active_process_count >= PROCESS_COUNT_MAX) {
         retcode = PROCESS_CREATE_FAIL_MAX_PROCESS_EXCEEDED;
@@ -73,6 +74,8 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
         goto exit_cleanup;
     }
 
+    /////////////////// VALIDATING  ///////////////////
+
     // Process PCB 
     p_index = process_list_get_inactive_index();
     if (p_index >= PROCESS_COUNT_MAX) {
@@ -88,7 +91,7 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
     
     memset(new_pcb, 0, sizeof(struct ProcessControlBlock));
     
-    // 1. Load executable to kernel buffer FIRST (before any page directory operations)
+    // Load executable to kernel buffer FIRST (before any page directory operations)
     struct EXT2DriverRequest load_request = request;
     load_request.buf = process_load_buffer;
     int8_t read_result = read(load_request);
@@ -97,19 +100,19 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
         goto exit_cleanup;
     }
     
-    // 2. Create new page directory
+    // Create new page directory
     new_pcb->context.page_directory_virtual_addr = paging_create_new_page_directory();
     if (!new_pcb->context.page_directory_virtual_addr) {
         retcode = PROCESS_CREATE_FAIL_NOT_ENOUGH_MEMORY;
         goto exit_cleanup;
     }
     
-    // 3. Switch to new page directory temporarily
+    // Switch to new page directory temporarily
     old_page_dir = paging_get_current_page_directory_addr();
     paging_use_page_directory(new_pcb->context.page_directory_virtual_addr);
     page_dir_switched = true;
     
-    // 4. Allocate virtual memory for process
+    // Allocate virtual memory for process
     for (uint32_t i = 0; i < page_frame_count_needed; i++) {
         void *virtual_addr = (void*)(i * PAGE_FRAME_SIZE);
         if (!paging_allocate_user_page_frame(new_pcb->context.page_directory_virtual_addr, virtual_addr)) {
@@ -120,10 +123,10 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
         new_pcb->memory.page_frame_used_count++;
     }
     
-    // 5. Copy executable from kernel buffer to virtual address 0
+    // Copy executable from kernel buffer to virtual address 0
     memcpy((void*)0x0, process_load_buffer, request.buffer_size);
     
-    // 6. Setup initial context
+    // Setup initial context
     memset(&new_pcb->context.cpu, 0, sizeof(struct CPURegister));
     new_pcb->context.eip = 0x0; // Entry point at virtual address 0
     new_pcb->context.eflags = CPU_EFLAGS_BASE_FLAG | CPU_EFLAGS_FLAG_INTERRUPT_ENABLE;
