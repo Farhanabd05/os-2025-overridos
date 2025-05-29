@@ -20,6 +20,11 @@ static int path_size = 12; // strlen("OverridOS@/:")
 uint32_t current_dir_inode = 1;
 static char command[MAX_COMMAND_SIZE];
 static int command_size = 0;
+static bool is_tab_chaining = false;
+static int autocomplete_index = 0;
+static int last_autocomplete_index = 0;
+static int initial_command_size = 0;
+static char autocomplete[1024][30];
 
 void user_syscall(uint32_t eax, uint32_t ebx, uint32_t ecx, uint32_t edx) {
     __asm__ volatile("mov %0, %%ebx" : /* <Empty> */ : "r"(ebx));
@@ -55,9 +60,225 @@ void puts_2_integer(int number){
     puts_2(buffer,0xF);
 }
 
+// Cek apakah `name` adalah direktori (READ_DIR sukses)
+static bool is_directory(const char *name) {
+    struct BlockBuffer bls[BLOCK_COUNT] = {0};
+    struct EXT2DriverRequest req = {
+        .buf          = bls,
+        .name         = (char*)name,
+        .name_len     = strlen(name),
+        .parent_inode = current_dir_inode,
+        .buffer_size  = BLOCK_SIZE * BLOCK_COUNT
+    };
+    int32_t retcode = 0;
+    user_syscall(READ_DIR, (uint32_t)&req, (uint32_t)&retcode, 0);
+    return (retcode == 0);
+}
+
+// Cek apakah `name` adalah file biasa (READ sukses)
+static bool is_file(const char *name) {
+    struct BlockBuffer buf = {0};
+    struct EXT2DriverRequest req = {
+        .buf          = &buf,
+        .name         = (char*)name,
+        .name_len     = strlen(name),
+        .parent_inode = current_dir_inode,
+        .buffer_size  = sizeof(buf)
+    };
+    int32_t retcode = 0;
+    user_syscall(READ, (uint32_t)&req, (uint32_t)&retcode, 0);
+    return (retcode == 0);
+}
+
+
 bool check_command(char *cmd) {
     int len = strlen(cmd);
     return (memcmp(command, cmd, len) == 0 && (command_size == len || memcmp(command + len, " ", 1) == 0));
+}
+
+int calculate_args(char *args) {
+    // Count spaces to determine number of arguments
+    int word_count = 0;
+    char *ptr = args;
+    bool in_word = false;
+    
+    // Count words by counting transitions from space to non-space
+    while (*ptr) {
+        if (*ptr != ' ') {
+            if (!in_word) {
+                word_count++;
+                in_word = true;
+            }
+        } else {
+            in_word = false;
+        }
+        ptr++;
+    }
+
+    return word_count;
+}
+
+int writing_args(char *args) {
+    // Count spaces to determine number of arguments
+    int word_count = 0;
+    char *ptr = args;
+    bool in_word = false;
+    
+    // Count words by counting transitions from space to non-space
+    while (*ptr) {
+        if (*ptr != ' ') {
+            if (!in_word) {
+                word_count++;
+                in_word = true;
+            }
+        } else {
+            in_word = false;
+        }
+        ptr++;
+    }
+
+    if (*(ptr - 1) == ' ' || word_count == 0) {
+        word_count++;
+    }
+
+    return word_count;
+}
+
+char *last_args(char *args) {
+    char *last = args;
+    char *ptr = args;
+    while (*ptr) {
+        if (*ptr == ' ') {
+            last = ptr + 1;
+        }
+        ptr++;
+    }
+    return last;
+}
+
+int autocomplete_type_expected() {
+    if (check_command("cat") && writing_args(command) == 2) {
+        return 1;
+    } else if (check_command("cp") && writing_args(command) == 2) {
+        return 3;
+    } else if (check_command("rm") && writing_args(command) == 2) {
+        return 1;
+    } else if (check_command("mv") && writing_args(command) == 2) {
+        return 3;
+    } else if (check_command("cd") && writing_args(command) == 2) {
+        return 2;
+    } else if (check_command("stat") && writing_args(command) == 2) {
+        return 3;
+    } else if (check_command("exec") && writing_args(command) == 2) {
+        return 1;
+    }
+    return 0;
+}
+
+void get_autocomplete(char *cmd) {
+    autocomplete_index = 0;
+    last_autocomplete_index = 0;
+
+    if (writing_args(cmd) == 1) {
+        initial_command_size = strlen(cmd);
+
+        const char *pos_commands[] = {"clear", "ls", "cat", "mkdir", "cp", "rm", "mv", "find", "cd", "stat", "exec", "kill", "ps", "help"};
+        int num_commands = 14;
+
+        for (int i = 0; i < num_commands; i++) {
+            // Check if the current command starts with the input 'cmd'
+            if (strncmp(pos_commands[i], cmd, strlen(cmd)) == 0) {
+                strcpy(autocomplete[last_autocomplete_index++], pos_commands[i]);
+            }
+        }
+    } else {
+        initial_command_size = strlen(last_args(cmd));
+
+        struct BlockBuffer bls[BLOCK_COUNT] = {0};
+        struct EXT2DriverRequest req = {
+            .buf          = bls,
+            .name         = ".",
+            .name_len     = 1,
+            .parent_inode = current_dir_inode,        // root
+            .buffer_size  = BLOCK_SIZE * BLOCK_COUNT
+        };
+        int32_t retcode = 0;
+        // 2) panggil user_syscall untuk baca direktori
+        user_syscall(READ_DIR, (uint32_t)&req, (uint32_t)&retcode, 0);
+        if (retcode != 0) {
+            // kalau gagal, hentikan dan laporkan
+            user_syscall(PUTS, (uint32_t)"[ls] READ_DIR ERR\n", 18, red);
+            return;
+        }
+
+        // 2) parsing buffer: dapatkan pointer ke data block pertama
+        uint8_t *dir_ptr = bls[0].buf;
+        uint32_t buf_size = BLOCK_SIZE * BLOCK_COUNT;
+        // mulai scan setelah "." dan ".."
+        uint32_t offset = get_dir_first_child_offset(dir_ptr);
+
+        // scan sampai akhir buffer, skip entry kosong
+        while (offset < buf_size) {
+            struct EXT2DirectoryEntry *entry = get_directory_entry(dir_ptr, offset);
+            // guard: kalau rec_len 0, berarti data korup atau habis, keluar loop
+            if (entry->rec_len == 0) {
+                break;
+            }
+            if (entry->inode != 0) {
+                if (is_directory(get_entry_name(entry))) {
+                    int type = autocomplete_type_expected();
+                    if (type == 2 || type == 3) {
+                        char *last = last_args(cmd);
+                        if (strncmp(get_entry_name(entry), last, strlen(last)) == 0)
+                            strcpy(autocomplete[last_autocomplete_index++], get_entry_name(entry));
+                    }
+                } else {
+                    int type = autocomplete_type_expected();
+                    if (type == 1 || type == 3) {
+                        char *last = last_args(cmd);
+                        if (strncmp(get_entry_name(entry), last, strlen(last)) == 0)
+                            strcpy(autocomplete[last_autocomplete_index++], get_entry_name(entry));
+                    }
+                }
+            }
+            offset += entry->rec_len;
+        }
+    }
+
+    if (last_autocomplete_index == 0) {
+        return;
+    }
+
+    int i = initial_command_size;
+
+    while (i < strlen(autocomplete[autocomplete_index])) {
+        user_syscall(PUTS, (uint32_t)&autocomplete[autocomplete_index][i], 1, 0xF);
+        command[command_size++] = autocomplete[autocomplete_index][i];
+        command[command_size] = '\0';
+        i++;
+    }
+}
+
+void next_autocomplete() {
+    if (last_autocomplete_index == 0) {
+        return;
+    }
+
+    int prev_autocomplete_index = autocomplete_index;
+    autocomplete_index = (autocomplete_index + 1) % last_autocomplete_index;
+    int d = strlen(autocomplete[prev_autocomplete_index]) - initial_command_size;
+    while (d > 0) {
+        user_syscall(PUTS, (uint32_t) "\b", 1, 0xF);
+        command[--command_size] = '\0';
+        d--;
+    }
+    int i = initial_command_size;
+    while (i < strlen(autocomplete[autocomplete_index])) {
+        user_syscall(PUTS, (uint32_t)&autocomplete[autocomplete_index][i], 1, 0xF);
+        command[command_size++] = autocomplete[autocomplete_index][i];
+        command[command_size] = '\0';
+        i++;
+    }
 }
 
 void ps(){
@@ -201,22 +422,36 @@ void exec(char* filename){
 // ...existing code...
 void get_command() {
     command_size = 0;
+    command[0] = '\0';
     while(true) {
         char c;
         user_syscall(GET, (uint32_t) &c, 0, 0);
         if (c) {
             if (c == '\n' || command_size + 1 >= MAX_COMMAND_SIZE){
                 user_syscall(PUTS, (uint32_t) "\n", 1, 0xF);
+                is_tab_chaining = false;
                 break;
+            }
+            if (c == '\t') {
+                if (!is_tab_chaining) {
+                    is_tab_chaining = true;
+                    get_autocomplete(command);
+                } else {
+                    next_autocomplete();
+                }
+                continue;
+            } else {
+                is_tab_chaining = false;
             }
             if (c == '\b') {
                 if (command_size == 0) continue;
                 user_syscall(PUTS, (uint32_t) "\b", 1, 0xF);
-                command_size--;
-            } else {
-                user_syscall(PUTS, (uint32_t) &c, 1, 0xF);
-                command[command_size++] = c;
+                command[--command_size] = '\0';
+                continue;
             }
+            user_syscall(PUTS, (uint32_t) &c, 1, 0xF);
+            command[command_size++] = c;
+            command[command_size] = '\0';
         }
     }
     command[command_size] = '\0';
@@ -541,35 +776,6 @@ static void find_in_dir(uint32_t dir_inode,
     }
 }
 
-// Cek apakah `name` adalah direktori (READ_DIR sukses)
-static bool is_directory(const char *name) {
-    struct BlockBuffer bls[BLOCK_COUNT] = {0};
-    struct EXT2DriverRequest req = {
-        .buf          = bls,
-        .name         = (char*)name,
-        .name_len     = strlen(name),
-        .parent_inode = current_dir_inode,
-        .buffer_size  = BLOCK_SIZE * BLOCK_COUNT
-    };
-    int32_t retcode = 0;
-    user_syscall(READ_DIR, (uint32_t)&req, (uint32_t)&retcode, 0);
-    return (retcode == 0);
-}
-
-// Cek apakah `name` adalah file biasa (READ sukses)
-static bool is_file(const char *name) {
-    struct BlockBuffer buf = {0};
-    struct EXT2DriverRequest req = {
-        .buf          = &buf,
-        .name         = (char*)name,
-        .name_len     = strlen(name),
-        .parent_inode = current_dir_inode,
-        .buffer_size  = sizeof(buf)
-    };
-    int32_t retcode = 0;
-    user_syscall(READ, (uint32_t)&req, (uint32_t)&retcode, 0);
-    return (retcode == 0);
-}
 
 static void do_mv(const char *src, const char *dst) {
     // nanti kita isi logika move-nya
