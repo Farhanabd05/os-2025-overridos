@@ -171,6 +171,10 @@ int autocomplete_type_expected() {
         return 3;
     } else if (check_command("exec") && writing_args(command) == 2) {
         return 1;
+    } else if (check_command("cpdir") && writing_args(command) == 2) {
+        return 2;
+    } else if (check_command("rmdir") && writing_args(command) == 2) {
+        return 2;
     }
     return 0;
 }
@@ -182,8 +186,8 @@ void get_autocomplete(char *cmd) {
     if (writing_args(cmd) == 1) {
         initial_command_size = strlen(cmd);
 
-        const char *pos_commands[] = {"clear", "ls", "cat", "mkdir", "cp", "rm", "mv", "find", "cd", "stat", "exec", "kill", "ps", "help"};
-        int num_commands = 14;
+        const char *pos_commands[] = {"clear", "ls", "cat", "mkdir", "cp", "rm", "mv", "find", "cd", "stat", "exec", "kill", "ps", "cpdir", "rmdir", "help"};
+        int num_commands = 16;
 
         for (int i = 0; i < num_commands; i++) {
             // Check if the current command starts with the input 'cmd'
@@ -1302,6 +1306,23 @@ void run_command() {
         kill(command + 5);
     }  else if (check_command("ps")) {
         ps();
+    } else if (check_command("cpdir")) {
+        // parse argumen: cpdir SRC DST
+        char *space = strrchr(command + 6, ' ');
+        if (!space) {
+            user_syscall(PUTS, (uint32_t)"usage: cpdir SOURCE DEST\n", 25, red);
+        } else {
+            *space = '\0';
+            const char *src = command + 6;
+            const char *dst = space + 1;
+
+            do_cpdir(src, dst, current_dir_inode, current_dir_inode);
+        }
+    } else if (check_command("rmdir")) {
+        // parse argumen: cpdir SRC DST
+        const char *name = command + 6;
+
+        do_rmdir(name);
     } else if (check_command("help")) {
         user_syscall(PUTS, (uint32_t)"Available commands:\n", 20, light_cyan);
         user_syscall(PUTS, (uint32_t)"clear - Clear the screen\n", 25, light_cyan);
@@ -1316,19 +1337,10 @@ void run_command() {
         user_syscall(PUTS, (uint32_t)"stat <name> - Show type of file or directory\n", 45, light_cyan);
         user_syscall(PUTS, (uint32_t)"exec <file> - Execute a program file\n", 37, light_cyan);
         user_syscall(PUTS, (uint32_t)"kill <pid> - Terminate a process by PID\n", 40, light_cyan);
-    } else if (strncmp(command, "cpdir ", 5) == 0) {
-        // parse argumen: cpdir SRC DST
-        char *space = strrchr(command + 6, ' ');
-    if (!space) {
-        user_syscall(PUTS, (uint32_t)"usage: cpdir SOURCE DEST\n", 25, red);
-    } else {
-        *space = '\0';
-        const char *src = command + 6;
-        const char *dst = space + 1;
-
-        do_cpdir(src, dst, current_dir_inode, current_dir_inode);
-    }
-} else {
+        user_syscall(PUTS, (uint32_t)"ps - List running processes\n", 28, light_cyan);
+        user_syscall(PUTS, (uint32_t)"cpdir <src> <dst> - Copy directory recursively\n", 47, light_cyan);
+        user_syscall(PUTS, (uint32_t)"rmdir <dir> - Remove a directory\n", 33, light_cyan);
+    }  else {
         user_syscall(PUTS, (uint32_t) "Command not found\n", 18, red);
     }
 }
