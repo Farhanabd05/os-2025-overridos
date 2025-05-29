@@ -1346,6 +1346,7 @@ void run_command() {
             const char *src = command + 6;
             const char *dst = space + 1;
 
+
             do_cpdir(src, dst, current_dir_inode, current_dir_inode);
         }
     } else if (check_command("rmdir")) {
@@ -1354,22 +1355,23 @@ void run_command() {
 
         do_rmdir(name);
     } else if (check_command("help")) {
-        user_syscall(PUTS, (uint32_t)"Available commands:\n", 20, light_cyan);
-        user_syscall(PUTS, (uint32_t)"clear - Clear the screen\n", 25, light_cyan);
-        user_syscall(PUTS, (uint32_t)"ls - List files in current directory\n", 38, light_cyan);
-        user_syscall(PUTS, (uint32_t)"cat <file> - Display file content\n", 34, light_cyan);
-        user_syscall(PUTS, (uint32_t)"mkdir <dir> - Create a new directory\n", 38, light_cyan);
-        user_syscall(PUTS, (uint32_t)"cp <src> <dst> - Copy file or directory\n", 40, light_cyan);
-        user_syscall(PUTS, (uint32_t)"rm <file> - Remove a file\n", 27, light_cyan);
-        user_syscall(PUTS, (uint32_t)"mv <src> <dst> - Move or rename file/directory\n", 47, light_cyan);
-        user_syscall(PUTS, (uint32_t)"find <name> - Find files/directories by name\n", 44, light_cyan);
-        user_syscall(PUTS, (uint32_t)"cd <dir> - Change current directory\n", 37, light_cyan);
-        user_syscall(PUTS, (uint32_t)"stat <name> - Show type of file or directory\n", 45, light_cyan);
-        user_syscall(PUTS, (uint32_t)"exec <file> - Execute a program file\n", 37, light_cyan);
-        user_syscall(PUTS, (uint32_t)"kill <pid> - Terminate a process by PID\n", 40, light_cyan);
-        user_syscall(PUTS, (uint32_t)"ps - List running processes\n", 28, light_cyan);
-        user_syscall(PUTS, (uint32_t)"cpdir <src> <dst> - Copy directory recursively\n", 47, light_cyan);
-        user_syscall(PUTS, (uint32_t)"rmdir <dir> - Remove a directory\n", 33, light_cyan);
+        user_syscall(PUTS, (uint32_t)"Available commands:\n",                           20, light_cyan);
+        user_syscall(PUTS, (uint32_t)"clear - Clear the screen\n",                       25, light_cyan);
+        user_syscall(PUTS, (uint32_t)"ls - List files in current directory\n",           37, light_cyan);
+        user_syscall(PUTS, (uint32_t)"cat <file> - Display file content\n",               34, light_cyan);
+        user_syscall(PUTS, (uint32_t)"mkdir <dir> - Create a new directory\n",           37, light_cyan);
+        user_syscall(PUTS, (uint32_t)"cp <src> <dst> - Copy file or directory\n",         40, light_cyan);
+        user_syscall(PUTS, (uint32_t)"rm <file> - Remove a file\n",                       26, light_cyan);
+        user_syscall(PUTS, (uint32_t)"mv <src> <dst> - Move or rename file/directory\n",   47, light_cyan);
+        user_syscall(PUTS, (uint32_t)"find <name> - Find files/directories by name\n",    45, light_cyan);
+        user_syscall(PUTS, (uint32_t)"cd <dir> - Change current directory\n",             36, light_cyan);
+        user_syscall(PUTS, (uint32_t)"stat <name> - Show type of file or directory\n",    45, light_cyan);
+        user_syscall(PUTS, (uint32_t)"exec <file> - Execute a program file\n",           37, light_cyan);
+        user_syscall(PUTS, (uint32_t)"kill <pid> - Terminate a process by PID\n",         40, light_cyan);
+        user_syscall(PUTS, (uint32_t)"ps - List running processes\n",                     28, light_cyan);
+        user_syscall(PUTS, (uint32_t)"cpdir <src> <dst> - Copy directory recursively\n",  47, light_cyan);
+        user_syscall(PUTS, (uint32_t)"rmdir <dir> - Remove a directory\n",                33, light_cyan);
+
     }  else {
         user_syscall(PUTS, (uint32_t) "Command not found\n", 18, red);
     }
@@ -1467,7 +1469,7 @@ int main(void) {
     current_dir_inode = 1; // kembali ke root
 
     // Welcome message
-    user_syscall(PUTS, (uint32_t)"Welcome to the Ext2 File System!\n", 33, light_cyan);
+    user_syscall(PUTS, (uint32_t)"Welcome to the OverridOS!\n", 26, light_cyan);
     user_syscall(PUTS, (uint32_t)"Type 'help' for available commands.\n\n", 37, light_cyan);
 
     while (true) {
